@@ -291,24 +291,59 @@ def phone_offset():
         return 360
 
 
+RERATE_STALE_SEC = 180
+_rerate_resume = {"at": 0.0}
+
+
 def rating_state():
-    """Progress of the background similarity recompute."""
+    """Progress of the background similarity recompute.
+
+    A state file that still says "running" without a fresh lock heartbeat or
+    progress for RERATE_STALE_SEC belongs to a dead worker. Report it as stale
+    and not running, so the dashboard never hangs on "считаю близость".
+    """
     try:
         with open(config.ROOT / "rerate.state.json", encoding="utf-8") as f:
-            return json.load(f)
+            st = json.load(f)
     except Exception:
         return None
+    if not st.get("running"):
+        return st
+    lock = config.ROOT / "rerate.lock"
+    now = time.time()
+    try:
+        locked = lock.exists() and (now - lock.stat().st_mtime) < RERATE_STALE_SEC
+    except OSError:
+        locked = False
+    if locked and now - float(st.get("at") or 0) < RERATE_STALE_SEC:
+        return st
+    return {**st, "running": False, "stale": True}
 
 
 def start_rerate():
     """Recalculate `sim` for stored transcripts in a separate process."""
-    running = rating_state()
-    if running and running.get("running") and time.time() - float(running.get("at", 0)) < 3600:
+    st = rating_state()
+    again = config.ROOT / "rerate.again"
+    if st and st.get("running"):
+        # a live worker is using the old profile: ask it to make one more pass
+        try:
+            again.touch()
+        except OSError:
+            pass
         return
     lock = config.ROOT / "rerate.lock"
     try:
-        if lock.exists() and time.time() - lock.stat().st_mtime < 600:
-            return
+        if lock.exists():
+            age = time.time() - lock.stat().st_mtime
+            if age < RERATE_STALE_SEC:
+                again.touch()
+                return
+            # the heartbeat is stale: the previous worker died, take over
+            lock.unlink()
+    except OSError:
+        pass
+    try:
+        again.unlink()
     except OSError:
         pass
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rerate.py")
@@ -442,6 +477,14 @@ def build_state(date, tz=None, with_feed=True):
     recent = segs[-80:][::-1] if with_feed else []
     marks = feed_marks(recent)
     feed = [feed_row(s, marks) for s in recent]
+
+    rating = rating_state()
+    if rating and rating.get("stale") and os.path.exists(speaker.PROFILE):
+        # a worker died mid-run: resume once, at most every 10 minutes, so a
+        # repeatedly crashing pass cannot become a spawn loop
+        if now >= _rerate_resume["at"]:
+            _rerate_resume["at"] = now + 600
+            start_rerate()
     return {
         "date": date,
         "dates": dates_available(),
@@ -461,7 +504,7 @@ def build_state(date, tz=None, with_feed=True):
                      "lastRun": (now - os.path.getmtime(PIPELINE_LOG)) if os.path.exists(PIPELINE_LOG) else None,
                      "tail": tail(PIPELINE_LOG, 6)},
         "diskFreeGB": free_gb,
-        "rating": rating_state(),
+        "rating": rating,
         "profanity": profanity.count_many(s["text"] for s in segs),
     }
 
@@ -763,6 +806,12 @@ class Handler(BaseHTTPRequestHandler):
                 req = self._body()
                 if not isinstance(req, dict):
                     raise ValueError("Настройки должны быть JSON-объектом")
+                if req.get("action") == "preview":
+                    # build the prompt for unsaved edits without storing anything
+                    cfg = insights.validate_config(req.get("config"))
+                    self._json({"ok": True, "preview": insights.prompts_for(cfg),
+                                "hash": insights.config_hash(cfg)})
+                    return
                 if req.get("action") == "reset":
                     cfg = insights.reset_config()
                 else:

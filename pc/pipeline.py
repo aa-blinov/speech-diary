@@ -87,7 +87,7 @@ def save_state(done):
     tmp = STATE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(sorted(done), f, ensure_ascii=False, indent=0)
-    os.replace(tmp, STATE)
+    config.replace_retry(tmp, STATE)
 
 
 def file_start(name):

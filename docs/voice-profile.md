@@ -48,6 +48,15 @@ it runs are kept. A day of speech takes about 30 seconds; the dashboard shows
 After a reset the script removes every stale `sim` value, because no profile
 means no score.
 
+The worker refreshes `rerate.lock` on every progress tick. If it is killed
+halfway, the dashboard detects the stale state (a fresh lock heartbeat and
+progress are both required) and resumes the pass on the next poll, at most once
+per ten minutes, so the counter never hangs on "считаю близость 2300/2967".
+File swaps retry briefly because Windows refuses to replace a file while the
+dashboard is reading it. A mark or reset made while a pass is running writes
+`rerate.again`, and the worker makes one more pass with the updated profile as
+soon as the current one ends.
+
 You can also run it by hand:
 
 ```bash

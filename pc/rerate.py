@@ -25,6 +25,7 @@ NAME_RE = re.compile(r"^(\d{8})-(\d{6})\.opus$")
 STATE = config.ROOT / "rerate.state.json"
 LOCK = config.ROOT / "rerate.lock"
 PIPELINE_LOCK = config.ROOT / "pipeline.lock"
+AGAIN = config.ROOT / "rerate.again"   # written by web.py: run one more pass
 
 
 def write_state(running, done=0, total=0):
@@ -32,7 +33,13 @@ def write_state(running, done=0, total=0):
     tmp = str(STATE) + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
-    os.replace(tmp, STATE)
+    config.replace_retry(tmp, STATE)
+    if running:
+        # the lock mtime is the heartbeat: web.py uses it to spot a dead worker
+        try:
+            os.utime(LOCK, None)
+        except OSError:
+            pass
 
 
 def wait_for_pipeline(limit=120):
@@ -145,7 +152,7 @@ def apply_updates(path, updates):
         with open(tmp, "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
+        config.replace_retry(tmp, path)
         return changed
     finally:
         release_pipeline_lock()
@@ -200,7 +207,9 @@ def acquire_self_lock():
             return True
         except FileExistsError:
             try:
-                if time.time() - os.path.getmtime(LOCK) < 3600:
+                # the lock is refreshed on every progress tick; if it is old,
+                # the previous worker died without cleaning up
+                if time.time() - os.path.getmtime(LOCK) < 180:
                     return False
                 os.remove(LOCK)
             except OSError:
@@ -210,21 +219,25 @@ def acquire_self_lock():
     return False
 
 
-def main():
-    if not wait_for_pipeline():
-        write_state(False, 0, 0)
-        return
+def run_once():
+    """One pass over every day; False when another worker already holds the lock."""
     if not acquire_self_lock():
-        return
+        return False
 
     done = 0
     rows_total = 0
     try:
+        # claim the work before any waiting so a second launch does not spawn
+        write_state(True, 0, 0)
+        if not wait_for_pipeline():
+            write_state(False, 0, 0)
+            return True
+
         days = sorted(glob.glob(str(config.TRANS / "*.jsonl")))
         if speaker.load_profile() is None:
             clear_sims(days)
             write_state(False, 0, 0)
-            return
+            return True
 
         for path in days:
             with open(path, encoding="utf-8") as f:
@@ -242,7 +255,12 @@ def main():
             process_day(path, on_progress)
         write_state(False, done, rows_total)
     except Exception as e:
-        write_state(False, done, rows_total)
+        # a failed state write must not hide the original error or leave
+        # "running" forever with the lock already gone
+        try:
+            write_state(False, done, rows_total)
+        except Exception as e2:
+            print(f"rerate state write failed: {e2}", flush=True)
         print(f"rerate stopped: {e}", flush=True)
     finally:
         try:
@@ -253,6 +271,22 @@ def main():
             os.remove(LOCK)
         except OSError:
             pass
+    return True
+
+
+def main():
+    while True:
+        if not run_once():
+            return
+        # a mark arrived while this pass was running: go once more with the
+        # updated profile instead of leaving earlier rows with old scores
+        if AGAIN.exists():
+            try:
+                AGAIN.unlink()
+            except OSError:
+                pass
+            continue
+        return
 
 
 if __name__ == "__main__":

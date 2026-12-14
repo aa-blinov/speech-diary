@@ -132,7 +132,7 @@ each enrollment and exposes progress in the API (`rating`).
 | GET | `/api/tasks?date=YYYY-MM-DD` | task checkboxes |
 | POST | `/api/tasks` | `{date, text, done}` — tick a task |
 | GET | `/api/settings` | insights structure and prompt templates, defaults, assembled preview |
-| POST | `/api/settings` | `{config}` saves and validates them, `{action:"reset"}` restores defaults |
+| POST | `/api/settings` | `{config}` saves and validates them, `{action:"preview", config}` assembles prompts without saving, `{action:"reset"}` restores defaults |
 | GET | `/api/search?q=...` | substring search across all transcripts, newest first |
 | GET | `/audio/<file>.opus` | serve the original chunk |
 

@@ -87,6 +87,23 @@ def adb_args():
     return [ADB, "-s", SERIAL] if SERIAL else [ADB]
 
 
+def replace_retry(src, dst, tries=40, delay=0.05):
+    """os.replace with short retries.
+
+    On Windows replacing a file fails with PermissionError while another
+    process (dashboard, search, antivirus) has the target open for reading.
+    Those reads last milliseconds, so a few retries make the swap reliable.
+    """
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(delay)
+
+
 def prune_cache(max_bytes=1_200_000_000, max_age_days=3):
     """Drop decoded WAVs: old ones by age, then oldest until under the cap.
 
