@@ -158,8 +158,12 @@ def dates_available():
     return sorted(d for d in ds if DATE_RE.match(d))
 
 
-def search_transcripts(term, offset=0, limit=50, max_scan=3000):
-    """Substring search across every day, newest first. Returns (hits, total)."""
+def search_transcripts(term, offset=0, limit=50, max_scan=3000, shift=0):
+    """Substring search across every day, newest first. Returns (hits, total).
+
+    `shift` (minutes) moves the reported time of day the same way /api/day does,
+    so a hit's time matches the row it points at; the date stays the file's date.
+    """
     q = (term or "").strip().lower()
     if len(q) < 2:
         return [], 0
@@ -177,7 +181,11 @@ def search_transcripts(term, offset=0, limit=50, max_scan=3000):
                     if q not in text.lower():
                         continue
                     if offset <= total < offset + limit:
-                        hits.append({"date": date, "t": row["start"][11:19], "text": text})
+                        t = row["start"][11:19]
+                        if shift:
+                            t = (dt.datetime.fromisoformat(row["start"])
+                                 + dt.timedelta(minutes=shift)).strftime("%H:%M:%S")
+                        hits.append({"date": date, "t": t, "text": text})
                     total += 1
                     if total >= max_scan:
                         return hits, total
@@ -271,8 +279,13 @@ def feed_row(s):
             "a": off_a, "b": off_b}
 
 
-def day_feed(date, tz=None, offset=0, limit=200):
-    """Newest-first page of a day, so history is not capped at the live feed."""
+def day_feed(date, tz=None, offset=0, limit=200, around=None):
+    """Newest-first page of a day, so history is not capped at the live feed.
+
+    `around` ("HH:MM:SS", in the client's time) picks the page that holds the
+    row nearest to that time; the page starts half a page above it and the
+    response `offset` says where it starts.
+    """
     shift = (tz - phone_offset()) if tz is not None else 0
     segs = load_segments(date)
     if shift:
@@ -280,12 +293,45 @@ def day_feed(date, tz=None, offset=0, limit=200):
                  "t1": s["t1"] + dt.timedelta(minutes=shift),
                  "raw0": s["t0"], "raw1": s["t1"],
                  "text": s["text"], "file": s["file"], "sim": s["sim"]} for s in segs]
-    page = segs[::-1][offset:offset + limit]
+    rev = segs[::-1]
+    if around:
+        m = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", around)
+        if m and rev:
+            want = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3) or 0)
+            idx = min(range(len(rev)), key=lambda i: abs(
+                rev[i]["t0"].hour * 3600 + rev[i]["t0"].minute * 60 + rev[i]["t0"].second - want))
+            offset = max(0, idx - limit // 2)
+    page = rev[offset:offset + limit]
     return {"date": date, "total": len(segs), "offset": offset, "limit": limit,
             "feed": [feed_row(s) for s in page]}
 
 
-def build_state(date, tz=None):
+_days_cache = {}
+
+
+def day_minutes(date):
+    """Minutes of speech in a day file, cached until the file changes."""
+    p = os.path.join(TRANS, date + ".jsonl")
+    try:
+        stt = os.stat(p)
+    except OSError:
+        return 0
+    key = (stt.st_mtime, stt.st_size)
+    hit = _days_cache.get(date)
+    if hit and hit[0] == key:
+        return hit[1]
+    sec = sum((s["t1"] - s["t0"]).total_seconds() for s in load_segments(date))
+    val = round(sec / 60)
+    _days_cache[date] = (key, val)
+    return val
+
+
+def month_minutes(month):
+    """{date: minutes} for the days of YYYY-MM that have a transcript."""
+    return {d: day_minutes(d) for d in dates_available() if d.startswith(month + "-")}
+
+
+def build_state(date, tz=None, with_feed=True):
     shift = (tz - phone_offset()) if tz is not None else 0
     segs = load_segments(date)
     if shift:
@@ -321,7 +367,7 @@ def build_state(date, tz=None):
         free_gb = None
 
     last = segs[-1] if segs else None
-    feed = [feed_row(s) for s in segs[-80:][::-1]]
+    feed = [feed_row(s) for s in segs[-80:][::-1]] if with_feed else []
     return {
         "date": date,
         "dates": dates_available(),
@@ -434,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
             if not date:
                 ds = dates_available()
                 date = ds[-1] if ds else dt.date.today().isoformat()
-            self._json(build_state(date, tz))
+            self._json(build_state(date, tz, q.get("feed", ["1"])[0] != "0"))
             return
         if self.path.startswith("/api/insights"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -442,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
             data = store.get_insight(date) or {"status": "none", "date": date}
             self._json(data)
             return
-        if self.path.startswith("/api/day"):
+        if self.path == "/api/day" or self.path.startswith("/api/day?"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
             try:
@@ -457,7 +503,16 @@ class Handler(BaseHTTPRequestHandler):
                 limit = min(500, max(1, int(q.get("limit", ["200"])[0])))
             except ValueError:
                 limit = 200
-            self._json(day_feed(date, tz, offset, limit))
+            around = q.get("around", [""])[0] or None
+            self._json(day_feed(date, tz, offset, limit, around))
+            return
+        if self.path.startswith("/api/days"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            month = q.get("month", [""])[0]
+            if not re.match(r"^\d{4}-\d{2}$", month):
+                self._json({"days": {}})
+                return
+            self._json({"month": month, "days": month_minutes(month)})
             return
         if self.path.startswith("/api/search"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -470,7 +525,12 @@ class Handler(BaseHTTPRequestHandler):
                 limit = min(100, max(1, int(q.get("limit", ["50"])[0])))
             except ValueError:
                 limit = 50
-            hits, total = search_transcripts(term, offset, limit)
+            try:
+                tz = int(q.get("tz", [""])[0])
+                shift = tz - phone_offset()
+            except ValueError:
+                shift = 0
+            hits, total = search_transcripts(term, offset, limit, shift=shift)
             self._json({"hits": hits, "total": total, "offset": offset})
             return
         if self.path.startswith("/api/builds"):

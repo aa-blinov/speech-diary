@@ -1,0 +1,286 @@
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import { Switch } from 'bits-ui';
+	import type { Item, Jump, State } from './types';
+	import { inview } from './inview';
+	import { secs, splitHits, tzMin } from './format';
+	import { fmtDay } from './route';
+
+	const PAGE = 200;
+
+	let {
+		day,
+		q = '',
+		jump = null,
+		onlyMe = $bindable(false),
+		thr = $bindable(0.45),
+		liveSig = null,
+		st = null,
+		dates = [],
+		busy = null,
+		onenroll,
+		ongoday
+	}: {
+		day: string;
+		q?: string;
+		jump?: Jump | null;
+		onlyMe?: boolean;
+		thr?: number;
+		liveSig?: string | null;
+		st?: State | null;
+		dates?: string[];
+		busy?: string | null;
+		onenroll: (x: Item) => void;
+		ongoday: (d: string) => void;
+	} = $props();
+
+	let items = $state<Item[]>([]);
+	let start = $state(0);
+	let total = $state(0);
+	let status = $state<'loading' | 'ok' | 'error'>('loading');
+	let moreErr = $state(false);
+	let loadingMore = $state(false);
+	let focusKey = $state<number | null>(null);
+	let dismissedSig = $state<string | null>(null);
+	let handledN = -1;
+	let working = false;
+
+	const end = $derived(start + items.length);
+	const shown = $derived(
+		items
+			.map((x, i) => ({ x, k: start + i }))
+			.filter(({ x }) => /[\p{L}\p{N}]/u.test(x.text))
+			.filter(({ x }) => !onlyMe || (x.sim !== null && x.sim >= thr))
+	);
+	const newest = $derived(start === 0 && items.length ? items[0].t + '|' + items[0].text : null);
+	const pendingNew = $derived(!!liveSig && !!newest && liveSig !== newest && liveSig !== dismissedSig);
+	const earlier = $derived([...dates].reverse().find((d) => d < day) ?? null);
+
+	async function fetchPage(params: Record<string, string>) {
+		const p = new URLSearchParams({ date: day, tz: String(tzMin()), ...params });
+		const r = await fetch('/api/day?' + p);
+		if (!r.ok) throw new Error(String(r.status));
+		return (await r.json()) as { total: number; offset: number; feed: Item[] };
+	}
+
+	/** First page, or the page holding a time. */
+	async function init(around?: string) {
+		working = true;
+		status = 'loading';
+		try {
+			const d = await fetchPage(around ? { around, limit: String(PAGE) } : { offset: '0', limit: String(PAGE) });
+			items = d.feed;
+			start = d.offset;
+			total = d.total;
+			status = 'ok';
+			moreErr = false;
+		} catch {
+			status = 'error';
+		} finally {
+			working = false;
+		}
+	}
+
+	async function reload() {
+		dismissedSig = liveSig;
+		focusKey = null;
+		await init();
+	}
+
+	/** Refetch what is loaded, in place (e.g. when similarity scores were recomputed). */
+	export async function refresh() {
+		if (working || status !== 'ok') return;
+		working = true;
+		try {
+			const d = await fetchPage({ offset: String(start), limit: String(Math.min(500, Math.max(items.length, 1))) });
+			items = d.feed;
+			total = d.total;
+		} catch {
+			/* keep what is shown */
+		} finally {
+			working = false;
+		}
+	}
+
+	async function loadDown() {
+		if (working || loadingMore || status !== 'ok' || end >= total) return;
+		loadingMore = true;
+		try {
+			const d = await fetchPage({ offset: String(end), limit: String(PAGE) });
+			items = [...items, ...d.feed];
+			total = d.total;
+			moreErr = false;
+		} catch {
+			moreErr = true;
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	async function loadUp() {
+		if (working || loadingMore || status !== 'ok' || start <= 0) return;
+		loadingMore = true;
+		const n = Math.min(PAGE, start);
+		try {
+			const d = await fetchPage({ offset: String(start - n), limit: String(n) });
+			const el = document.scrollingElement;
+			const before = el ? el.scrollHeight : 0;
+			items = [...d.feed, ...items];
+			start = start - d.feed.length;
+			await tick();
+			if (el) el.scrollTop += el.scrollHeight - before;
+			moreErr = false;
+		} catch {
+			moreErr = true;
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	function covers(target: number) {
+		if (!items.length) return false;
+		const newestT = secs(items[0].t);
+		const oldestT = secs(items[items.length - 1].t);
+		return (target <= newestT && target >= oldestT) || (target > newestT && start === 0) || (target < oldestT && end >= total);
+	}
+
+	function pick(target: number, mode: 'exact' | 'hour'): number | null {
+		if (!shown.length) return null;
+		if (mode === 'hour') {
+			// the earliest phrase from that hour on (the list runs newest first)
+			for (let i = shown.length - 1; i >= 0; i--) {
+				const s = secs(shown[i].x.t);
+				if (s >= target && s < target + 3600) return shown[i].k;
+			}
+		}
+		let best = shown[0];
+		for (const r of shown) if (Math.abs(secs(r.x.t) - target) < Math.abs(secs(best.x.t) - target)) best = r;
+		return best.k;
+	}
+
+	async function jumpTo(j: Jump) {
+		const target = secs(j.t);
+		if (status === 'ok' && !covers(target)) await init(j.t);
+		else if (status !== 'ok') return;
+		await tick();
+		const k = pick(target, j.mode);
+		if (k == null) return;
+		focusKey = k;
+		requestAnimationFrame(() => document.getElementById('r-' + k)?.scrollIntoView({ block: 'center' }));
+	}
+
+	// first load happens here, so a mounted feed never shows another day's rows
+	{
+		const j = untrack(() => jump);
+		handledN = j?.n ?? -1;
+		init(j?.t).then(() => {
+			if (j) jumpTo(j);
+		});
+	}
+
+	$effect(() => {
+		const j = jump;
+		untrack(() => {
+			if (j && j.n !== handledN) {
+				handledN = j.n;
+				jumpTo(j);
+			}
+		});
+	});
+
+	// new phrases arrive while the reader sits at the top: show them without asking
+	$effect(() => {
+		if (pendingNew && (document.scrollingElement?.scrollTop ?? 0) < 120 && !working) untrack(reload);
+	});
+</script>
+
+<div>
+	<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#26313a] py-2.5">
+		<label class="flex cursor-pointer items-center gap-2 text-[12px] text-[#bcb6a6]">
+			<Switch.Root
+				bind:checked={onlyMe}
+				class="relative h-5 w-9 shrink-0 rounded-full border border-[#2a343d] bg-[#131a20] transition-colors data-[state=checked]:border-[#a9bb95]/60 data-[state=checked]:bg-[#a9bb95]/30"
+			>
+				<Switch.Thumb class="block size-3.5 translate-x-[3px] rounded-full bg-[#5b5446] transition-transform data-[state=checked]:translate-x-[21px] data-[state=checked]:bg-[#cfe0b8]" />
+			</Switch.Root>
+			только мой голос
+		</label>
+		<label class="flex items-center gap-2 text-[12px] text-[#bcb6a6]">
+			порог
+			<input type="range" min="0.2" max="0.9" step="0.05" bind:value={thr} class="h-1 w-24 cursor-pointer appearance-none rounded-full bg-[#242e36] accent-[#a9bb95]" />
+			<span class="w-8 font-mono tabular-nums">{thr.toFixed(2)}</span>
+		</label>
+		<span class="text-[11px] sm:ml-auto {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'}">
+			{#if st?.rating?.running}считаю близость {st.rating.done}/{st.rating.total}{:else if st?.profile}профиль голоса есть{:else}профиль не задан{/if}
+		</span>
+	</div>
+
+	{#if pendingNew}
+		<div class="sticky top-11 z-10 sm:top-14 flex justify-center py-1.5">
+			<button onclick={reload} class="border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10">новые фразы ↑</button>
+		</div>
+	{/if}
+
+	{#if status === 'loading'}
+		<ul class="divide-y divide-[#1e272f]" aria-busy="true">
+			{#each Array(6) as _}
+				<li class="flex items-center gap-4 py-3"><span class="h-3 w-12 bg-[#131a20]"></span><span class="h-3 flex-1 max-w-[60ch] bg-[#131a20]"></span></li>
+			{/each}
+		</ul>
+	{:else if status === 'error'}
+		<p class="py-10 text-center text-[13px] text-[#bcb6a6]">Не удалось загрузить день. <button onclick={() => init()} class="text-[#e2674c] underline underline-offset-4">Повторить</button></p>
+	{:else}
+		{#if start > 0}
+			<div use:inview={{ fn: loadUp, key: start }} class="py-2 text-center text-[11px] text-[#a49e8e]">
+				{#if moreErr}Не загрузилось. <button onclick={loadUp} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
+			</div>
+		{/if}
+
+		{#if shown.length === 0 && end >= total && start === 0}
+			{#if items.length === 0}
+				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">
+					В этот день речи нет.
+					{#if earlier}Ближайший день с речью: <button onclick={() => ongoday(earlier)} class="text-[#e2674c] underline underline-offset-4">{fmtDay(earlier)} ›</button>{/if}
+				</p>
+			{:else if onlyMe}
+				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">
+					Ни одной фразы с оценкой ≥ {thr.toFixed(2).replace('.', ',')}. <button onclick={() => (onlyMe = false)} class="text-[#e2674c] underline underline-offset-4">Показать все ({total})</button>
+				</p>
+			{:else}
+				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">В этот день нет разборчивых фраз.</p>
+			{/if}
+		{:else}
+			<ul class="divide-y divide-[#1e272f]">
+				{#each shown as { x, k } (k)}
+					{@const me = x.sim !== null && x.sim >= thr}
+					<li
+						id="r-{k}"
+						class="flex items-baseline gap-3 py-2.5 transition-colors hover:bg-[#0d1216] sm:gap-4 sm:py-2 {focusKey === k ? 'bg-[#e2674c]/[0.07] shadow-[inset_2px_0_0_#e2674c]' : me ? 'bg-[#a9bb95]/[0.04]' : ''}"
+					>
+						<span class="w-[52px] shrink-0 pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] sm:w-[58px] sm:text-[12px]">{x.t}</span>
+						<p class="min-w-0 max-w-[68ch] flex-1 text-[14px] leading-relaxed text-[#f2ecdd] sm:text-[15px]">
+							{#each splitHits(x.text || '…', q) as part}{#if part.hit}<mark class="rounded-[2px] bg-[#e2674c]/30 text-[#f8f2e6]">{part.s}</mark>{:else}{part.s}{/if}{/each}
+						</p>
+						<span class="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums {me ? 'text-[#a9bb95]' : 'text-[#a49e8e]'}">{x.sim !== null ? x.sim.toFixed(2) : '—'}</span>
+						<button
+							onclick={() => onenroll(x)}
+							disabled={busy === x.t0}
+							aria-label="Отметить как мой голос"
+							class="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[#bcb6a6] transition hover:text-[#cfe0b8] focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:min-h-9 max-sm:px-2.5 max-sm:text-[12px]"
+						>
+							{busy === x.t0 ? '…' : 'это я'}
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+
+		{#if end < total}
+			<div use:inview={{ fn: loadDown, key: end }} class="py-3 text-center text-[11px] text-[#a49e8e]">
+				{#if moreErr}Не загрузилось. <button onclick={loadDown} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
+			</div>
+		{:else if items.length}
+			<p class="py-3 text-center text-[11px] text-[#6f7768]">это весь день</p>
+		{/if}
+	{/if}
+</div>

@@ -1,0 +1,57 @@
+<script lang="ts">
+	import { RefreshCw } from 'lucide-svelte';
+	import Popover from './Popover.svelte';
+	import type { State } from './types';
+	import { ago, clock } from './format';
+
+	let { st, err, onrefresh }: { st: State | null; err: string; onrefresh: () => void } = $props();
+	let open = $state(false);
+
+	const beat = $derived(st?.phone.beatAge ?? null);
+	const beatLive = $derived(beat != null && beat < (st?.phone.beatSrc === 'file' ? 90 : 32));
+	const live = $derived(beatLive || (st?.phone.lastAge != null && st.phone.lastAge < 420));
+	const warn = $derived(!live && ((beat != null && beat < 900) || (st?.phone.lastAge != null && st.phone.lastAge < 1800)));
+	const label = $derived(err ? 'нет связи' : live ? 'пишет' : warn ? 'молчит' : 'не на связи');
+</script>
+
+<Popover bind:open align="right" panelClass="w-[min(340px,calc(100vw-2rem))]">
+	{#snippet trigger({ toggle })}
+		<button onclick={toggle} aria-expanded={open} aria-label="Состояние записи: {label}" class="flex h-9 items-center gap-2 px-1.5 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd]">
+			<span class="size-2 rounded-full {err ? 'bg-[#5b5446] ring-1 ring-[#e2674c]' : live ? 'bg-[#e2674c]' : warn ? 'bg-[#d9a441]' : 'bg-[#5b5446]'}" class:animate-pulse={live && !err}></span>
+			<span class="hidden sm:inline">{label}</span>
+		</button>
+	{/snippet}
+	{#snippet children()}
+		<div class="flex items-baseline justify-between text-[12px]">
+			<span class="text-[#f2ecdd]">{label}
+				{#if live && st?.phone.chunkAge != null}
+					{@const len = st.phone.chunkLen || 60}
+					<span class="tabular-nums text-[#bcb6a6]">· {st.phone.chunkAge < len ? `${clock(st.phone.chunkAge)} / ${clock(len)}` : 'кусок закрывается'}</span>
+				{:else if !live}
+					<span class="tabular-nums text-[#bcb6a6]">· {ago(beat ?? st?.phone.lastAge ?? null)}</span>
+				{/if}
+			</span>
+			<button onclick={onrefresh} aria-label="Обновить" class="grid size-7 place-items-center text-[#bcb6a6] hover:text-[#f2ecdd]"><RefreshCw size={14} /></button>
+		</div>
+		{#if err}<p class="mt-1 text-[12px] text-[#e08a78]">{err}</p>{/if}
+		<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-[#26313a] pt-2 text-[12px]">
+			<dt class="text-[#a49e8e]">синхронизация</dt>
+			<dd class="text-right text-[#f2ecdd]">{st?.phone.synced ? 'есть' : 'нет'}</dd>
+			<dt class="text-[#a49e8e]">очередь</dt>
+			<dd class="text-right tabular-nums text-[#f2ecdd]">{st?.pipeline.pending ?? 0}</dd>
+			<dt class="text-[#a49e8e]">кусков в архиве</dt>
+			<dd class="text-right tabular-nums text-[#f2ecdd]">{st?.phone.chunks ?? 0}</dd>
+			{#if st?.diskFreeGB != null}
+				<dt class="text-[#a49e8e]">свободно на диске</dt>
+				<dd class="text-right tabular-nums text-[#f2ecdd]">{st.diskFreeGB} ГБ</dd>
+			{/if}
+			<dt class="text-[#a49e8e]">голос</dt>
+			<dd class="text-right {st?.profile ? 'text-[#a9bb95]' : 'text-[#f2ecdd]'}">
+				{#if st?.rating?.running}считаю {st.rating.done}/{st.rating.total}{:else if st?.profile}профиль есть{:else}профиль не задан{/if}
+			</dd>
+		</dl>
+		<div class="mt-2 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">журнал обработки</div>
+		<pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[#8a8576]">{(st?.pipeline.tail ?? []).join('\n') || 'пусто'}</pre>
+		<p class="mt-2 text-[11px] text-[#a49e8e]">звук и текст остаются на твоих устройствах</p>
+	{/snippet}
+</Popover>

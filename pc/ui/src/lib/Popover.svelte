@@ -1,0 +1,51 @@
+<script lang="ts">
+	import type { Snippet } from 'svelte';
+
+	let {
+		open = $bindable(false),
+		trigger,
+		children,
+		align = 'left',
+		panelClass = ''
+	}: {
+		open?: boolean;
+		trigger: Snippet<[{ toggle: () => void; open: boolean }]>;
+		children: Snippet<[{ close: () => void }]>;
+		align?: 'left' | 'right';
+		panelClass?: string;
+	} = $props();
+
+	let root: HTMLElement | undefined = $state();
+	const toggle = () => (open = !open);
+	const close = () => (open = false);
+
+	$effect(() => {
+		if (!open) return;
+		const down = (e: PointerEvent) => {
+			if (root && !root.contains(e.target as Node)) open = false;
+		};
+		const key = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				e.stopPropagation();
+				open = false;
+			}
+		};
+		window.addEventListener('pointerdown', down);
+		window.addEventListener('keydown', key, true);
+		return () => {
+			window.removeEventListener('pointerdown', down);
+			window.removeEventListener('keydown', key, true);
+		};
+	});
+</script>
+
+<div class="relative" bind:this={root}>
+	{@render trigger({ toggle, open })}
+	{#if open}
+		<div
+			class="absolute top-full z-40 mt-2 border border-[#26313a] bg-[#0b0f13] p-3 {align === 'right' ? 'right-0' : 'left-0'} {panelClass}"
+		>
+			{@render children({ close })}
+		</div>
+	{/if}
+</div>
