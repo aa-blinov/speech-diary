@@ -63,6 +63,7 @@ FFMPEG = opt("ffmpeg", "ffmpeg")
 ASR_MODEL = opt("asr_model", "gigaam-v4-e2e-rnnt")
 ASR_QUANT = opt("asr_quant", "int8")
 CHUNK_SECONDS = int(opt("chunk_seconds", 60))
+BACKUP_KEEP = int(opt("backup_keep", 10))
 
 # Optional access token. Empty means the dashboard trusts the local network.
 ACCESS_TOKEN = opt("access_token", "")

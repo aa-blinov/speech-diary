@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Check } from 'lucide-svelte';
+	import { CalendarDays, Check, LoaderCircle } from 'lucide-svelte';
 	import type { Build, Insights } from './types';
 	import { hhmmss } from './format';
 
@@ -43,6 +43,10 @@
 	let tasksDone = $state<Record<string, boolean>>({});
 	let loaded = $state(false);
 	let gen = 0;
+	let reviewDays = $state(0);
+	let review = $state<any>(null);
+	let reviewLoading = $state(false);
+	let reviewErr = $state('');
 
 	async function load() {
 		const my = ++gen;
@@ -78,6 +82,28 @@
 		}
 	}
 
+	async function loadReview(days: number) {
+		reviewDays = days;
+		reviewLoading = true;
+		reviewErr = '';
+		try {
+			const r = await fetch('/api/review?days=' + days + '&end=' + encodeURIComponent(day));
+			if (!r.ok) throw new Error(String(r.status));
+			review = await r.json();
+		} catch {
+			reviewErr = 'Не удалось собрать обзор';
+			review = null;
+		} finally {
+			reviewLoading = false;
+		}
+	}
+
+	function closeReview() {
+		reviewDays = 0;
+		review = null;
+		reviewErr = '';
+	}
+
 	function onSettingsChanged(e: Event) {
 		const detail = (e as CustomEvent).detail ?? {};
 		loadFields();
@@ -97,18 +123,24 @@
 		viewId = null;
 		tasksDone = {};
 		loaded = false;
+		reviewDays = 0;
+		review = null;
+		reviewErr = '';
 		load();
 	});
 
 	onMount(() => {
 		loadFields();
 		window.addEventListener('diary-settings-changed', onSettingsChanged);
+		const onTasks = () => load();
+		window.addEventListener('diary-tasks-changed', onTasks);
 		const id = setInterval(() => {
 			if (ins?.status === 'running') load();
 		}, 5000);
 		return () => {
 			clearInterval(id);
 			window.removeEventListener('diary-settings-changed', onSettingsChanged);
+			window.removeEventListener('diary-tasks-changed', onTasks);
 		};
 	});
 
@@ -203,10 +235,23 @@
 </script>
 
 <section aria-label="Итоги дня" class="min-w-0">
-	<div class="flex items-baseline gap-3 border-b border-[#26313a] pb-2">
+	<div class="flex items-center gap-3 border-b border-[#26313a] pb-2">
 		<h2 class="text-[14px] text-[#f2ecdd]">Итоги дня</h2>
-		{#if data || running}
-			<div class="ml-auto flex items-center gap-2">
+		{#if reviewDays}
+			<button onclick={closeReview} class="ml-auto min-h-9 rounded px-1 text-[11px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10">
+				← к дню
+			</button>
+		{:else}
+			<button
+				onclick={() => loadReview(7)}
+				title="Сводка за 7 дней по собранным итогам"
+				class="ml-auto inline-flex min-h-9 items-center gap-1 rounded px-1 text-[11px] text-[#8a8576] transition hover:text-[#f2ecdd] max-sm:min-h-10"
+			>
+				<CalendarDays size={13} aria-hidden="true" /> обзор
+			</button>
+		{/if}
+		{#if !reviewDays && (data || running)}
+			<div class="flex items-center gap-2">
 				<button
 					onclick={() => build(true, true)}
 					disabled={running}
@@ -227,6 +272,89 @@
 		{/if}
 	</div>
 
+	{#if reviewDays}
+		<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#a49e8e]">
+			<span>за</span>
+			<button
+				onclick={() => loadReview(7)}
+				aria-pressed={reviewDays === 7}
+				class="min-h-7 rounded-full border px-2.5 transition max-sm:min-h-10 {reviewDays === 7
+					? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]'
+					: 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
+			>
+				7 дней
+			</button>
+			<button
+				onclick={() => loadReview(30)}
+				aria-pressed={reviewDays === 30}
+				class="min-h-7 rounded-full border px-2.5 transition max-sm:min-h-10 {reviewDays === 30
+					? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]'
+					: 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
+			>
+				30 дней
+			</button>
+		</div>
+		{#if reviewLoading}
+			<p class="mt-3 inline-flex items-center gap-2 text-[12px] text-[#a9bb95]">
+				<LoaderCircle size={14} class="animate-spin" aria-hidden="true" /> Собираю обзор…
+			</p>
+		{:else if reviewErr}
+			<p class="mt-3 text-[12px] text-[#e0a08a]">{reviewErr}</p>
+		{:else if review}
+			{#if !review.dates?.length}
+				<p class="mt-3 text-[12px] text-[#a49e8e]">За этот период ещё нет собранных итогов.</p>
+			{:else}
+				<p class="mt-2 text-[11px] text-[#8a8576]">
+					{review.from.slice(8)}.{review.from.slice(5, 7)} — {review.to.slice(8)}.{review.to.slice(5, 7)} · дней с итогами: {review.dates.length}
+				</p>
+				{#if review.mood?.top?.length || review.mood?.energyAvg != null}
+					<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-[#a49e8e]">
+						{#if review.mood?.top?.[0]}
+							<span>настроение: <span class="text-[#e7dfcf]">{review.mood.top[0].text}</span></span>
+						{/if}
+						{#if review.mood?.energyAvg != null}
+							<span>энергия: <span class="tabular-nums text-[#e7dfcf]">{review.mood.energyAvg}/5</span></span>
+						{/if}
+					</div>
+				{/if}
+				{#if review.tasks?.total}
+					<div class="mt-4 border-t border-[#26313a] pt-3">
+						<div class="flex items-baseline justify-between gap-3 text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">
+							<span>задачи</span>
+							<span class="normal-case tracking-normal tabular-nums">сделано {review.tasks.done} из {review.tasks.total}</span>
+						</div>
+						{#if review.tasks.open?.length}
+							<ul class="mt-1.5 space-y-1">
+								{#each review.tasks.open as t (t.text + t.date)}
+									<li class="flex items-baseline gap-2 text-[12px] leading-snug text-[#e7dfcf]">
+										<span class="min-w-0 flex-1">{t.text}</span>
+										<span class="shrink-0 font-mono text-[10px] text-[#8a8576]">{t.date.slice(8)}.{t.date.slice(5, 7)}</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/if}
+				{#each [['темы', review.topics], ['люди', review.people], ['места', review.places], ['деньги', review.money], ['здоровье', review.health], ['обещания', review.promises], ['открытые вопросы', review.open], ['необычное', review.curious]] as g (g[0])}
+					{#if g[1]?.length}
+						<div class="mt-4 border-t border-[#26313a] pt-3">
+							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{g[0]}</div>
+							<ul class="mt-1.5 space-y-1">
+								{#each g[1] as it (it.text)}
+									<li class="flex items-baseline gap-2 text-[12px] leading-snug text-[#e7dfcf]">
+										<span class="min-w-0 flex-1">{it.text}</span>
+										{#if it.count > 1}
+											<span class="shrink-0 rounded-full bg-[#131a20] px-1.5 text-[10px] tabular-nums text-[#a49e8e]">{it.count} дн.</span>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
+				{/each}
+			{/if}
+		{/if}
+	{:else}
 	{#if versions.length > 0}
 		<div class="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[11px] text-[#a49e8e]">
 			<span>версии</span>
@@ -384,5 +512,6 @@
 				</ul>
 			{/if}
 		</details>
+	{/if}
 	{/if}
 </section>

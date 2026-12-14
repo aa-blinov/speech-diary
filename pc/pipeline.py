@@ -25,6 +25,7 @@ if hasattr(sys.stdout, "reconfigure"):
 import time
 import wave
 import numpy as np
+import backup
 import speaker
 import config
 
@@ -256,6 +257,10 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
             print(f"{time.strftime('%H:%M:%S')} OK {name}: {kept} segments", flush=True)
         try:
             config.prune_cache()
+        except Exception:
+            pass
+        try:
+            backup.maybe_backup()
         except Exception:
             pass
         return len(todo)

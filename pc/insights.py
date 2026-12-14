@@ -37,6 +37,7 @@ import uuid
 
 import config
 import store
+import textsearch
 
 LOCK = config.ROOT / "insights.lock"
 CHUNK_CHARS = 9000
@@ -314,14 +315,16 @@ def api_key():
         return ""
 
 
-def request(model, messages, key, session, timeout, max_tokens=None):
-    body = json.dumps({
+def request(model, messages, key, session, timeout, max_tokens=None, json_mode=True):
+    payload = {
         "model": model,
         "messages": messages,
         "temperature": 0.2,
         "max_tokens": max_tokens or config.LLM_MAX_TOKENS,
-        "response_format": {"type": "json_object"},
-    }).encode()
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    body = json.dumps(payload).encode()
     req = urllib.request.Request(
         config.LLM_BASE.rstrip("/") + "/chat/completions",
         data=body,
@@ -348,14 +351,15 @@ def request(model, messages, key, session, timeout, max_tokens=None):
         raise LlmError(0, str(e))
 
 
-def ask(messages, key, session, models, log, max_tokens=None):
+def ask(messages, key, session, models, log, max_tokens=None, json_mode=True):
     """Try every model, then everything again with backoff. Returns (text, model)."""
     last = None
     for attempt in range(2):
         for model in models:
             try:
                 t0 = time.time()
-                data = request(model, messages, key, session, config.LLM_TIMEOUT, max_tokens)
+                data = request(model, messages, key, session, config.LLM_TIMEOUT, max_tokens,
+                               json_mode=json_mode)
                 text = data["choices"][0]["message"]["content"] or ""
                 if not text.strip():
                     # free models can burn the whole budget on reasoning
@@ -405,6 +409,8 @@ def day_lines(date):
             try:
                 r = json.loads(line)
             except json.JSONDecodeError:
+                continue
+            if r.get("hidden"):
                 continue
             text = (r.get("text") or "").strip()
             if not text:
@@ -769,6 +775,104 @@ def _build(date, force=False, full=False):
         store.finish_build(build_id, "error", model, str(e)[:300])
         return {"status": "error", "date": date, "model": model, "data": None,
                 "at": time.time(), "errors": errors}
+
+
+QUESTION_STOP = {
+    "когда", "что", "как", "где", "кто", "почему", "зачем", "какой", "какая",
+    "какое", "какие", "куда", "откуда", "сколько", "ли", "же", "бы", "в", "во",
+    "на", "по", "про", "о", "об", "и", "а", "но", "я", "ты", "он", "она", "оно",
+    "мы", "вы", "они", "меня", "мне", "мой", "моя", "мои", "моё", "это", "тот",
+    "та", "те", "там", "тут", "был", "была", "было", "были", "будет", "буду",
+    "есть", "уже", "ещё", "еще", "для", "от", "до", "из", "с", "со", "к", "ко",
+    "за", "над", "под", "при", "нет", "да", "или", "если", "чтобы", "собираюсь",
+    "собираться", "говорил", "говорила", "говорили", "сказал", "сказала",
+}
+
+
+def answer_question(question):
+    """Answer a question over the archive from matching phrases and day summaries.
+
+    Retrieval is local: question words are stemmed (stop words dropped) and
+    every phrase is scored by how many of those stems it contains; the best
+    phrases plus recent day summaries go to the model. Without a model the
+    matching phrases are returned as an extractive fallback.
+    """
+    stems = []
+    for w in textsearch.WORD_RE.findall(textsearch.norm(question)):
+        if w in QUESTION_STOP:
+            continue
+        s = textsearch.stem(w)
+        if len(s) >= 3 and s not in stems:
+            stems.append(s)
+    if not stems:
+        stems = textsearch.query_stems(question)
+    scored = []
+    for path in sorted(config.TRANS.glob("*.jsonl"), reverse=True):
+        date = path.stem
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            if r.get("hidden"):
+                continue
+            text = (r.get("text") or "").strip()
+            if not text:
+                continue
+            score = textsearch.match_score(text, stems)
+            if score > 0:
+                scored.append((score, date, r.get("start") or "", text))
+    # most relevant first; within the same score newer phrases first
+    scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+    sources = [{"date": d, "t": ts[11:19], "text": text[:240]}
+               for _score, d, ts, text in scored[:60]]
+
+    summaries = [(d, (data.get("summary") or "").strip())
+                 for d, data in store.insights_ok() if (data.get("summary") or "").strip()][-7:]
+    parts = [f"[сводка {d}] {s[:400]}" for d, s in summaries]
+    parts += [f"[{s['date']} {s['t']}] {s['text']}" for s in sources[:40]]
+    context = "\n".join(parts)[:24000]
+
+    if sources:
+        fallback = "Не получилось спросить модель, вот что нашлось по словам:\n" + "\n".join(
+            f"{s['date']} {s['t']} — {s['text']}" for s in sources[:8]
+        )
+    else:
+        fallback = "Ничего не нашлось в архиве по этому вопросу."
+    key = api_key()
+    if not key or not context:
+        return {"answer": fallback, "sources": sources[:8], "usedLlm": False}
+    system = (
+        "Ты отвечаешь на вопрос по личному дневнику речи. Ниже фрагменты расшифровок с датами "
+        "и временем и краткие сводки дней. Отвечай по-русски, коротко и по делу, опираясь только "
+        "на эти фрагменты. Если ответа в них нет, скажи об этом прямо. Указывай дату, когда это "
+        "важно. Не выдумывай факты."
+    )
+    user = f"Вопрос: {question}\n\nФрагменты дневника:\n{context}"
+    session = "ses_" + uuid.uuid4().hex[:24]
+    log = []
+    try:
+        answer, _model = ask(
+            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            key, session, config.LLM_MODELS, log, json_mode=False,
+        )
+        answer = answer.strip()
+        if not answer:
+            raise LlmError(0, "empty answer")
+        # models like to wrap headings in markdown; the chat shows plain text
+        answer = re.sub(r"\*\*(.+?)\*\*", r"\1", answer)
+        answer = re.sub(r"(?m)^#{1,6}\s*", "", answer)
+        return {"answer": answer, "sources": sources[:8], "usedLlm": True}
+    except Exception as e:
+        log.append({"ask": "failed", "error": str(e)[:200]})
+        return {"answer": fallback, "sources": sources[:8], "usedLlm": False,
+                "error": str(e)[:200]}
 
 
 def probe():

@@ -141,11 +141,15 @@ each enrollment and exposes progress in the API (`rating`).
 | GET | `/api/versions?date=YYYY-MM-DD` | stored insight versions |
 | GET | `/api/builds?date=YYYY-MM-DD` | build log for the day |
 | GET | `/api/tasks?date=YYYY-MM-DD` | task checkboxes |
-| POST | `/api/tasks` | `{date, text, done}` — tick a task |
+| POST | `/api/tasks` | `{date, text, done}` — tick a task; `{text, done, global:true}` ticks every day with that task |
+| GET | `/api/tasks/all` | open/closed tasks across all days, deduplicated by text |
+| GET | `/api/review?days=7&end=YYYY-MM-DD` | local 7/30-day review from the latest insights (mood, people, places, money, tasks …) |
 | GET | `/api/settings` | insights structure and prompt templates, defaults, assembled preview |
 | POST | `/api/settings` | `{config}` saves and validates them, `{action:"preview", config}` assembles prompts without saving, `{action:"reset"}` restores defaults |
-| GET | `/api/search?q=...` | substring search across all transcripts, newest first |
-| GET | `/audio/<file>.opus` | serve the original chunk |
+| POST | `/api/segment` | `{file, start, end, text?, hidden?}` — edit or hide one phrase under the pipeline lock |
+| GET | `/api/search?q=...&days=N&offset=0&limit=50` | word search with Russian endings (AND over words), optional last-N-days limit, newest first |
+| POST | `/api/ask` | `{q}` — answer a question from matching phrases and day summaries; returns `answer`, `sources`, `usedLlm` |
+| GET | `/audio/<file>.opus` | serve the original chunk, with HTTP Range (206) for seeking |
 
 Every `date` is validated as `YYYY-MM-DD`; `tz` must be an integer in
 `-720..840`; unknown `/api/*` paths return JSON 404. When `access_token` is
@@ -172,4 +176,16 @@ text limit; `mood`, `quote` and `tasks` keep their special rendering (chips,
 blockquote, checkboxes); other list and text sections render as headed blocks,
 either in the main column or under `прочее`.
 
-Static dashboard files are served from `pc/ui/build`.
+Static dashboard files are served from `pc/ui/build`: `index.html` and other
+non-hashed files go out with `Cache-Control: no-cache`, hashed `_app/immutable`
+assets with a one-year `immutable` cache. `/app` is served by `pc/mobile.py`
+(vanilla JS, ES2017) with `no-store`.
+
+Editing a phrase (`segments.py`) rewrites its transcript row under
+`pipeline.lock` with a temp file + retried replace; `hidden: true` rows are
+skipped by the feed totals, profanity counts, search and insight builds, while
+the raw text stays in the JSONL until the row is restored. Search and archive
+questions share `textsearch.py` (a small Russian ending stripper; question
+retrieval scores phrases by matched stems instead of requiring every word).
+`backup.py` makes a consistent SQLite copy plus transcripts and voice vectors
+into `backups/diary-*.zip` once a day, keeping `backup_keep` archives.

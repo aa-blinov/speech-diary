@@ -174,6 +174,30 @@ def set_task(date, text, done):
         )
 
 
+def get_all_tasks():
+    """{(date, text): done} across every day."""
+    with conn() as c:
+        rows = c.execute("SELECT date, text, done FROM tasks").fetchall()
+    return {(r["date"], r["text"]): bool(r["done"]) for r in rows}
+
+
+def insights_ok():
+    """Latest successful insight per day as (date, data), oldest first."""
+    with conn() as c:
+        rows = c.execute(
+            "SELECT date, data FROM insights WHERE status='ok' AND data IS NOT NULL ORDER BY date"
+        ).fetchall()
+    out = []
+    for r in rows:
+        try:
+            data = json.loads(r["data"])
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            out.append((r["date"], data))
+    return out
+
+
 def migrate_json():
     """Import legacy insights/*.json once, so nothing is left behind."""
     folder = config.ROOT / "insights"

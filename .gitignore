@@ -4,6 +4,7 @@ pc/transcripts/
 pc/models/
 pc/cache/
 pc/tmp/
+pc/backups/
 pc/state.json
 pc/pipeline.log
 pc/pipeline-task.log

@@ -1,12 +1,13 @@
 export type Item = {
 	t: string; text: string; sim: number | null; file: string; t0: string; t1: string;
-	a: number | null; b: number | null; mark?: 'me' | 'neg' | null;
+	r0?: string; r1?: string;
+	a: number | null; b: number | null; mark?: 'me' | 'neg' | null; hidden?: boolean;
 };
 export type State = {
 	date: string; today?: string; dates: string[]; hours: number[]; totalSec: number; segments: number;
 	feed: Item[]; profile: boolean;
 	last: { t: string; text: string } | null;
-	phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null; chunkLen: number };
+	phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null; chunkLen: number; watcherAge?: number | null };
 	pipeline: { done: number; pending: number; lastRun: number | null; tail: string[] };
 	diskFreeGB: number | null;
 	threshold?: number | null;

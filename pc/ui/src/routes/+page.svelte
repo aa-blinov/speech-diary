@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { Settings, X } from 'lucide-svelte';
+	import { LoaderCircle, Settings, Sparkles, X } from 'lucide-svelte';
 	import SettingsPanel from '#lib/SettingsPanel.svelte';
+	import TasksPopover from '#lib/TasksPopover.svelte';
 	import DateNav from '#lib/DateNav.svelte';
 	import SearchBox from '#lib/SearchBox.svelte';
 	import StatusDot from '#lib/StatusDot.svelte';
@@ -57,6 +58,12 @@
 	let hitsStatus = $state<'idle' | 'loading' | 'ok' | 'error'>('idle');
 	let hitsQ = '';
 	let sGen = 0;
+	let searchDays = $state(0);
+	let askState = $state<'idle' | 'loading' | 'ok' | 'error'>('idle');
+	let askAnswer = $state('');
+	let askSources = $state<{ date: string; t: string; text: string }[]>([]);
+	let askUsedLlm = $state(false);
+	let askErr = $state('');
 
 	const viewDay = $derived(route.view === 'day' ? route.day : lastDay);
 	const stDay = $derived(st && st.date === viewDay ? st : null);
@@ -198,9 +205,45 @@
 
 	async function fetchHits(term: string, offset: number) {
 		const p = new URLSearchParams({ q: term, offset: String(offset), limit: '50', tz: String(tzMin()) });
+		if (searchDays) p.set('days', String(searchDays));
 		const r = await fetch('/api/search?' + p);
 		if (!r.ok) throw new Error(String(r.status));
 		return (await r.json()) as { hits: Hit[]; total: number };
+	}
+
+	function setSearchDays(days: number) {
+		if (searchDays === days) return;
+		searchDays = days;
+		if (route.view === 'search') {
+			hits = [];
+			hitsTotal = 0;
+			runSearch(route.q.trim());
+		}
+	}
+
+	async function askArchive() {
+		const term = route.q.trim();
+		if (term.length < 2 || askState === 'loading') return;
+		askState = 'loading';
+		askErr = '';
+		askAnswer = '';
+		askSources = [];
+		try {
+			const r = await fetch('/api/ask', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ q: term })
+			});
+			const res = await r.json().catch(() => ({}));
+			if (!r.ok || !res.ok) throw new Error(res.error || 'Не удалось ответить');
+			askAnswer = res.answer || '';
+			askSources = res.sources || [];
+			askUsedLlm = !!res.usedLlm;
+			askState = 'ok';
+		} catch (e) {
+			askErr = e instanceof Error ? e.message : 'Не удалось ответить';
+			askState = 'error';
+		}
 	}
 
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -231,6 +274,10 @@
 		const term = route.q.trim();
 		untrack(() => {
 			if (term !== hitsQ) {
+				askState = 'idle';
+				askAnswer = '';
+				askSources = [];
+				askErr = '';
 				runSearch(term);
 				window.scrollTo(0, 0);
 			} else {
@@ -312,14 +359,17 @@
 		const onVis = () => {
 			if (!document.hidden) load();
 		};
+		const onDataChanged = () => load();
 		window.addEventListener('hashchange', syncRoute);
 		window.addEventListener('keydown', onKey);
+		window.addEventListener('diary-data-changed', onDataChanged);
 		document.addEventListener('visibilitychange', onVis);
 		return () => {
 			clearTimeout(timer);
 			clearTimeout(searchTimer);
 			window.removeEventListener('hashchange', syncRoute);
 			window.removeEventListener('keydown', onKey);
+			window.removeEventListener('diary-data-changed', onDataChanged);
 			document.removeEventListener('visibilitychange', onVis);
 		};
 	});
@@ -339,7 +389,8 @@
 				<h1 class="hidden shrink-0 text-[15px] font-medium tracking-tight sm:block">Дневник речи</h1>
 				<DateNav day={viewDay} {today} onpick={goDay} />
 				<SearchBox bind:this={searchBox} bind:value={qInput} oninput={onSearchInput} onsubmit={onSearchSubmit} onescape={() => route.view === 'search' && leaveSearch()} />
-				<div class="ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0 sm:gap-2">
+				<div class="ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0 sm:gap-1">
+					<TasksPopover />
 					<button
 						onclick={() => (settingsOpen = true)}
 						aria-label="Настройки итогов"
@@ -367,6 +418,71 @@
 	<div class="mx-auto max-w-6xl px-4 sm:px-6">
 		{#if route.view === 'search'}
 			<div class="py-4">
+				<div class="mb-3 flex flex-wrap items-center gap-2">
+					<div class="flex flex-wrap items-center gap-1 text-[11px] text-[#a49e8e]" role="group" aria-label="За какой период искать">
+						{#each [[0, 'всё время'], [1, 'сегодня'], [7, '7 дней'], [30, '30 дней']] as [d, label] (d)}
+							<button
+								type="button"
+								onclick={() => setSearchDays(d as number)}
+								aria-pressed={searchDays === d}
+								class="min-h-8 rounded-full border px-2.5 transition max-sm:min-h-10 {searchDays === d
+									? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]'
+									: 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
+							>
+								{label}
+							</button>
+						{/each}
+					</div>
+					<button
+						type="button"
+						onclick={askArchive}
+						disabled={askState === 'loading' || route.q.trim().length < 2}
+						class="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#a9bb95]/50 px-3 py-1.5 text-[12px] text-[#dcebc8] transition hover:bg-[#a9bb95]/10 disabled:opacity-50 max-sm:min-h-10"
+					>
+						{#if askState === 'loading'}
+							<LoaderCircle size={14} class="animate-spin" aria-hidden="true" /> Думаю…
+						{:else}
+							<Sparkles size={14} aria-hidden="true" /> Спросить архив
+						{/if}
+					</button>
+				</div>
+
+				{#if askState === 'ok' || askState === 'error'}
+					<div class="mb-4 rounded-lg border border-[#26313a] bg-[#0b0f13] px-3 py-3 text-[13px]">
+						<div class="flex items-center gap-2 text-[11px] uppercase tracking-[0.12em] text-[#8a8576]">
+							<Sparkles size={13} aria-hidden="true" /> Ответ по архиву
+							{#if askState === 'ok' && !askUsedLlm}
+								<span class="normal-case tracking-normal">· по совпадениям слов</span>
+							{/if}
+							<button
+								type="button"
+								onclick={() => (askState = 'idle')}
+								aria-label="Скрыть ответ"
+								class="ml-auto grid size-7 place-items-center rounded text-[#a49e8e] transition hover:text-[#f2ecdd] max-sm:size-10"
+							>
+								<X size={14} aria-hidden="true" />
+							</button>
+						</div>
+						{#if askState === 'error'}
+							<p role="alert" class="mt-2 text-[12px] text-[#e08a78]">{askErr}</p>
+						{:else}
+							<p class="mt-2 whitespace-pre-line leading-relaxed text-[#e7dfcf]">{askAnswer}</p>
+							{#if askSources.length}
+								<div class="mt-3 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">Источники</div>
+								<ul class="mt-1 space-y-1">
+									{#each askSources as s (s.date + s.t + s.text)}
+										<li class="text-[12px] leading-snug">
+											<a href={dayHash(s.date, s.t, '')} class="text-[#bcb6a6] transition hover:text-[#f2ecdd]">
+												<span class="font-mono tabular-nums text-[#8a8576]">{s.date} {s.t}</span> — {s.text}
+											</a>
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						{/if}
+					</div>
+				{/if}
+
 				<SearchResults
 					q={route.q}
 					{hits}

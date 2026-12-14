@@ -32,6 +32,39 @@
 		}
 	});
 	const ageNow = $derived(baseAge == null ? null : baseAge + (nowMs - baseAt) / 1000);
+	const watcherAge = $derived(st?.phone.watcherAge ?? null);
+	const watcherOk = $derived(watcherAge == null || watcherAge < 90);
+	let notifyPerm = $state<string>(typeof Notification !== 'undefined' ? Notification.permission : 'unsupported');
+	let prevLive: boolean | null = null;
+	let lastAlert = 0;
+
+	// one browser notification when recording or the watcher stops while the
+	// tab was healthy; works where Notification is allowed (localhost / HTTPS)
+	$effect(() => {
+		const healthy = live && !err && watcherOk;
+		if (prevLive === true && !healthy) {
+			if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && Date.now() - lastAlert > 600000) {
+				lastAlert = Date.now();
+				try {
+					new Notification(watcherOk ? 'Дневник речи: телефон не на связи' : 'Дневник речи: watcher не отвечает', {
+						body: 'Проверь телефон и компьютер'
+					});
+				} catch {
+					/* notifications are best-effort */
+				}
+			}
+		}
+		prevLive = healthy;
+	});
+
+	async function enableNotifications() {
+		if (typeof Notification === 'undefined') return;
+		try {
+			notifyPerm = await Notification.requestPermission();
+		} catch {
+			/* ignore */
+		}
+	}
 </script>
 
 <Popover bind:open align="right" panelClass="w-[min(340px,calc(100vw-2rem))]">
@@ -69,7 +102,22 @@
 			<dd class="text-right {st?.profile ? 'text-[#a9bb95]' : 'text-[#f2ecdd]'}">
 				{#if st?.rating?.running}считаю {st.rating.done}/{st.rating.total}{:else if st?.profile}профиль есть{:else}профиль не задан{/if}
 			</dd>
+			<dt class="text-[#a49e8e]">watcher</dt>
+			<dd class="text-right {watcherOk ? 'text-[#f2ecdd]' : 'text-[#e08a78]'}">
+				{#if watcherAge != null}{watcherOk ? 'ок' : 'молчит'} · {ago(watcherAge)}{:else}—{/if}
+			</dd>
 		</dl>
+		{#if notifyPerm === 'default'}
+			<button
+				type="button"
+				onclick={enableNotifications}
+				class="mt-2 inline-flex min-h-8 w-full items-center justify-center rounded border border-[#26313a] px-2 text-[11px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10"
+			>
+				Включить уведомления о потере связи
+			</button>
+		{:else if notifyPerm === 'granted'}
+			<p class="mt-2 text-[11px] text-[#a9bb95]">уведомления о потере связи включены</p>
+		{/if}
 		<div class="mt-2 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">журнал обработки</div>
 		<pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[#8a8576]">{(st?.pipeline.tail ?? []).join('\n') || 'пусто'}</pre>
 		<p class="mt-2 text-[11px] text-[#a49e8e]">звук и текст остаются на твоих устройствах</p>

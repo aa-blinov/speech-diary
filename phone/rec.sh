@@ -13,13 +13,20 @@
 set -u
 
 CHUNK=60           # chunk length in seconds
+KEEP_DAYS=${KEEP_DAYS:-0}   # 0 = keep every chunk forever; e.g. 30 removes audio older than 30 days
 OUT=/sdcard/rec
 TMP=/sdcard/rec_tmp
 HOME_DIR="$HOME"
 
+prune_old() {
+  [ "$KEEP_DAYS" -gt 0 ] 2>/dev/null || return 0
+  find "$OUT" -maxdepth 1 -name '*.opus' -mtime +"$KEEP_DAYS" -delete 2>/dev/null || true
+}
+
 termux-wake-lock 2>/dev/null
 mkdir -p "$OUT" "$TMP"
 rm -f "$OUT/status.json.tmp"
+prune_old
 
 # Start Syncthing if it is not running
 if ! pgrep -f "syncthing serve" >/dev/null 2>&1; then
@@ -59,6 +66,10 @@ TOKEN=$(cat "$HOME_DIR/.diary_token" 2>/dev/null || echo "")
     # the temp file stays outside the synced folder: only the final rename lands in $OUT
     printf '{"ts":%s,"chunk":"%s"}' "$(date +%s)" "$CUR" > "$TMP/status.json.tmp"
     mv -f "$TMP/status.json.tmp" "$OUT/status.json"
+
+    if [ $((tick % 360)) -eq 0 ]; then
+      prune_old
+    fi
 
     if [ $((tick % 3)) -eq 0 ]; then
       need=""

@@ -121,7 +121,12 @@ endings (`.gitattributes` does this on checkout).
 Decoded WAVs in `cache/` are a derived cache: `pipeline.py` and `rerate.py`
 delete WAVs older than three days and prune the oldest further if the cache
 grows past about 1.2 GB. Recordings, transcripts and `diary.db` are never
-pruned automatically.
+pruned automatically. Once a day the watcher also writes a backup zip with
+`diary.db`, transcripts and voice vectors to `backups/` (keeps the last
+`backup_keep`, default 10). For audio cleanup set `KEEP_DAYS` in the phone's
+`rec.sh` (0 keeps everything). The dashboard shows a watcher heartbeat in the
+status popover and can send a browser notification when recording or the
+watcher stops (notifications need localhost or HTTPS).
 
 Dashboard at logon: the same, with `windows/start-dashboard.vbs`.
 

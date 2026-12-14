@@ -1,7 +1,21 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { Switch } from 'bits-ui';
-	import { ArrowUp, Info, LoaderCircle, UserRoundCheck, UserRoundX } from 'lucide-svelte';
+	import {
+		ArrowUp,
+		Check,
+		Eye,
+		EyeOff,
+		Info,
+		LoaderCircle,
+		MoreHorizontal,
+		Pause,
+		Pencil,
+		Play,
+		UserRoundCheck,
+		UserRoundX,
+		X
+	} from 'lucide-svelte';
 	import Popover from './Popover.svelte';
 	import type { Item, Jump, State } from './types';
 	import { inview } from './inview';
@@ -47,6 +61,13 @@
 	let dismissedSig = $state<string | null>(null);
 	let handledN = -1;
 	let working = $state(false);
+	let showHidden = $state(false);
+	let editingKey = $state<number | null>(null);
+	let editText = $state('');
+	let editBusy = $state(false);
+	let playingKey = $state<number | null>(null);
+	let audioEl: HTMLAudioElement | null = null;
+	let feedErr = $state('');
 
 	const end = $derived(start + items.length);
 	const shown = $derived(
@@ -54,6 +75,7 @@
 			.map((x, i) => ({ x, k: start + i }))
 			.filter(({ x }) => /[\p{L}\p{N}]/u.test(x.text))
 			.filter(({ x }) => !onlyMe || (x.sim !== null && x.sim >= thr))
+			.filter(({ x }) => showHidden || !x.hidden)
 	);
 	const newest = $derived(start === 0 && items.length ? items[0].t + '|' + items[0].text : null);
 	const pendingNew = $derived(!!liveSig && !!newest && liveSig !== newest && liveSig !== dismissedSig);
@@ -61,9 +83,112 @@
 
 	async function fetchPage(params: Record<string, string>) {
 		const p = new URLSearchParams({ date: day, tz: String(tzMin()), ...params });
+		if (showHidden) p.set('hidden', '1');
 		const r = await fetch('/api/day?' + p);
 		if (!r.ok) throw new Error(String(r.status));
 		return (await r.json()) as { total: number; offset: number; feed: Item[] };
+	}
+
+	function stopAudio() {
+		audioEl?.pause();
+		audioEl = null;
+		playingKey = null;
+	}
+
+	onDestroy(stopAudio);
+
+	/** Play just this phrase inside its chunk; Range requests on /audio make seeking work. */
+	function play(x: Item, k: number) {
+		if (playingKey === k) {
+			stopAudio();
+			return;
+		}
+		stopAudio();
+		if (x.a == null) return;
+		const a = new Audio('/audio/' + encodeURIComponent(x.file));
+		audioEl = a;
+		playingKey = k;
+		const start = Math.max(0, x.a ?? 0);
+		const stop = x.b;
+		const begin = () => {
+			try {
+				a.currentTime = start;
+			} catch {
+				/* start from the beginning if the browser cannot seek yet */
+			}
+			a.play().catch(() => {
+				if (playingKey === k) stopAudio();
+			});
+		};
+		if (a.readyState >= 1) begin();
+		else a.addEventListener('loadedmetadata', begin, { once: true });
+		a.addEventListener('timeupdate', () => {
+			if (stop != null && a.currentTime >= stop - 0.05) stopAudio();
+		});
+		a.addEventListener('ended', () => {
+			if (playingKey === k) stopAudio();
+		});
+	}
+
+	async function toggleHidden() {
+		showHidden = !showHidden;
+		editingKey = null;
+		await init();
+	}
+
+	function openEdit(x: Item, k: number) {
+		editingKey = k;
+		editText = x.text;
+		feedErr = '';
+		tick().then(() => {
+			const el = document.getElementById('edit-' + k) as HTMLTextAreaElement | null;
+			el?.focus();
+		});
+	}
+
+	async function saveEdit(x: Item) {
+		const text = editText.trim();
+		if (!text || editBusy) return;
+		editBusy = true;
+		feedErr = '';
+		try {
+			const r = await fetch('/api/segment', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ file: x.file, start: x.r0 ?? x.t0, end: x.r1 ?? x.t1, text })
+			});
+			const res = await r.json().catch(() => ({}));
+			if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
+			x.text = res.row.text;
+			editingKey = null;
+			window.dispatchEvent(new Event('diary-data-changed'));
+		} catch (e) {
+			feedErr = e instanceof Error ? e.message : 'Не удалось сохранить текст';
+		} finally {
+			editBusy = false;
+		}
+	}
+
+	async function hideRow(x: Item, hidden: boolean) {
+		feedErr = '';
+		try {
+			const r = await fetch('/api/segment', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ file: x.file, start: x.r0 ?? x.t0, end: x.r1 ?? x.t1, hidden })
+			});
+			const res = await r.json().catch(() => ({}));
+			if (!r.ok || !res.ok) throw new Error(res.error || String(r.status));
+			x.hidden = hidden;
+			editingKey = null;
+			if (hidden && !showHidden) {
+				items = items.filter((it) => !(it.file === x.file && it.t0 === x.t0 && it.text === x.text));
+				total = Math.max(0, total - 1);
+			}
+			window.dispatchEvent(new Event('diary-data-changed'));
+		} catch (e) {
+			feedErr = e instanceof Error ? e.message : 'Не удалось скрыть фразу';
+		}
 	}
 
 	/** First page, or the page holding a time. */
@@ -260,6 +385,16 @@
 				совет {(st.threshold ?? 0).toFixed(2)}
 			</button>
 		{/if}
+		<button
+			type="button"
+			onclick={toggleHidden}
+			aria-pressed={showHidden}
+			title={showHidden ? 'Скрыть скрытые фразы' : 'Показать скрытые фразы'}
+			class="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] transition max-sm:min-h-10 max-sm:px-2.5 {showHidden ? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]' : 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
+		>
+			{#if showHidden}<Eye size={13} aria-hidden="true" />{:else}<EyeOff size={13} aria-hidden="true" />{/if}
+			скрытые
+		</button>
 		<Popover align="right" panelClass="w-[min(360px,calc(100vw-2rem))]">
 			{#snippet trigger({ toggle })}
 				<button
@@ -309,6 +444,13 @@
 		</Popover>
 	</div>
 
+	{#if feedErr}
+		<div role="alert" class="flex items-center gap-3 border-b border-[#e2674c]/30 bg-[#e2674c]/10 px-2 py-2 text-[12px] text-[#e08a78]">
+			<span class="min-w-0 flex-1">{feedErr}</span>
+			<button onclick={() => (feedErr = '')} aria-label="Скрыть сообщение" class="inline-flex size-8 shrink-0 items-center justify-center text-[#f2ecdd] max-sm:size-10"><X size={15} aria-hidden="true" /></button>
+		</div>
+	{/if}
+
 	{#if pendingNew}
 		<div class="sticky top-11 z-10 sm:top-14 flex justify-center py-1.5">
 			<button onclick={reload} class="inline-flex items-center gap-1.5 border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10 max-sm:min-h-10 max-sm:px-4">
@@ -351,43 +493,137 @@
 					{@const me = x.sim !== null && x.sim >= thr}
 					<li
 						id="r-{k}"
-						class="flex items-baseline gap-3 py-2.5 transition-colors hover:bg-[#0d1216] sm:gap-4 sm:py-2 {focusKey === k ? 'bg-[#e2674c]/[0.07] shadow-[inset_2px_0_0_#e2674c]' : me ? 'bg-[#a9bb95]/[0.04]' : ''}"
+						class="flex items-start gap-2 py-2.5 transition-colors hover:bg-[#0d1216] sm:items-baseline sm:gap-4 sm:py-2 {focusKey === k ? 'bg-[#e2674c]/[0.07] shadow-[inset_2px_0_0_#e2674c]' : x.hidden ? '' : me ? 'bg-[#a9bb95]/[0.04]' : ''}"
 					>
-						<span class="w-[52px] shrink-0 pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] sm:w-[58px] sm:text-[12px]">{x.t}</span>
-						<p class="min-w-0 max-w-[68ch] flex-1 text-[14px] leading-relaxed text-[#f2ecdd] sm:text-[15px]">
-							{#each splitHits(x.text || '…', q) as part}{#if part.hit}<mark class="rounded-[2px] bg-[#e2674c]/30 text-[#f8f2e6]">{part.s}</mark>{:else}{part.s}{/if}{/each}
-						</p>
-						<span class="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums {me ? 'text-[#a9bb95]' : 'text-[#a49e8e]'}">{x.sim !== null ? x.sim.toFixed(2) : '—'}</span>
 						<button
-							onclick={() => onenroll(x)}
-							disabled={busy === x.t0}
-							aria-pressed={x.mark === 'me'}
-							aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
-							title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
-							class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#dcebc8] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/70 bg-[#a9bb95]/20 text-[#dcebc8]' : 'border-transparent text-[#bcb6a6] hover:text-[#dcebc8]'}"
+							type="button"
+							onclick={() => play(x, k)}
+							disabled={x.a == null}
+							aria-label={playingKey === k ? 'Остановить фразу' : 'Прослушать фразу'}
+							title="Прослушать фразу"
+							class="flex shrink-0 items-center gap-1 rounded pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:cursor-default disabled:opacity-40 sm:w-[74px] sm:text-[12px] max-sm:min-h-7 {playingKey === k ? 'text-[#e2674c]' : ''}"
 						>
-							{#if busy === x.t0}
-								<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
+							{#if playingKey === k}
+								<Pause size={11} aria-hidden="true" />
 							{:else}
-								<UserRoundCheck size={14} strokeWidth={x.mark === 'me' ? 2.4 : 1.8} aria-hidden="true" />
+								<Play size={11} aria-hidden="true" />
 							{/if}
-							<span>это я</span>
+							<span>{x.t}</span>
 						</button>
-						<button
-							onclick={() => onenroll(x, true)}
-							disabled={busy === x.t0}
-							aria-pressed={x.mark === 'neg'}
-							aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
-							title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
-							class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/70 bg-[#e08a78]/20 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
-						>
-							{#if busy === x.t0}
-								<LoaderCircle size={13} class="animate-spin" aria-hidden="true" />
-							{:else}
-								<UserRoundX size={13} strokeWidth={x.mark === 'neg' ? 2.4 : 1.8} aria-hidden="true" />
-							{/if}
-							<span>не я</span>
-						</button>
+
+						{#if editingKey === k}
+							<div class="min-w-0 flex-1">
+								<textarea
+									id="edit-{k}"
+									bind:value={editText}
+									rows="2"
+									maxlength="2000"
+									aria-label="Текст фразы"
+									class="block w-full rounded-lg border border-[#a9bb95]/60 bg-[#070a0e] px-2.5 py-1.5 text-[14px] leading-relaxed text-[#f2ecdd] focus:outline-none"
+								></textarea>
+								<div class="mt-1.5 flex flex-wrap items-center gap-2">
+									<button
+										type="button"
+										onclick={() => saveEdit(x)}
+										disabled={editBusy || !editText.trim()}
+										class="inline-flex min-h-8 items-center gap-1 rounded-md bg-[#a9bb95] px-2.5 text-[12px] font-medium text-[#0b0f13] transition hover:bg-[#bccfa8] disabled:opacity-50 max-sm:min-h-10"
+									>
+										{#if editBusy}<LoaderCircle size={13} class="animate-spin" aria-hidden="true" />{:else}<Check size={13} aria-hidden="true" />{/if}
+										Сохранить
+									</button>
+									<button
+										type="button"
+										onclick={() => (editingKey = null)}
+										class="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10"
+									>
+										<X size={13} aria-hidden="true" /> Отмена
+									</button>
+									<button
+										type="button"
+										onclick={() => hideRow(x, !x.hidden)}
+										class="ml-auto inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] transition max-sm:min-h-10 {x.hidden ? 'text-[#a9bb95] hover:bg-[#a9bb95]/10' : 'text-[#e08a78] hover:bg-[#e08a78]/10'}"
+									>
+										{#if x.hidden}<Eye size={13} aria-hidden="true" /> Вернуть{:else}<EyeOff size={13} aria-hidden="true" /> Скрыть{/if}
+									</button>
+								</div>
+							</div>
+						{:else}
+							<p class="min-w-0 max-w-[68ch] flex-1 text-[14px] leading-relaxed sm:text-[15px] {x.hidden ? 'text-[#8a8576] line-through decoration-[#3a464f]' : 'text-[#f2ecdd]'}">
+								{#each splitHits(x.text || '…', q) as part}{#if part.hit}<mark class="rounded-[2px] bg-[#e2674c]/30 text-[#f8f2e6]">{part.s}</mark>{:else}{part.s}{/if}{/each}
+							</p>
+							<span class="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums {me ? 'text-[#a9bb95]' : 'text-[#a49e8e]'}">{x.sim !== null ? x.sim.toFixed(2) : '—'}</span>
+							<button
+								onclick={() => onenroll(x)}
+								disabled={busy === x.t0}
+								aria-pressed={x.mark === 'me'}
+								aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
+								title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
+								class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#dcebc8] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/70 bg-[#a9bb95]/20 text-[#dcebc8]' : 'border-transparent text-[#bcb6a6] hover:text-[#dcebc8]'}"
+							>
+								{#if busy === x.t0}
+									<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
+								{:else}
+									<UserRoundCheck size={14} strokeWidth={x.mark === 'me' ? 2.4 : 1.8} aria-hidden="true" />
+								{/if}
+								<span>это я</span>
+							</button>
+							<button
+								onclick={() => onenroll(x, true)}
+								disabled={busy === x.t0}
+								aria-pressed={x.mark === 'neg'}
+								aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
+								title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
+								class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/70 bg-[#e08a78]/20 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
+							>
+								{#if busy === x.t0}
+									<LoaderCircle size={13} class="animate-spin" aria-hidden="true" />
+								{:else}
+									<UserRoundX size={13} strokeWidth={x.mark === 'neg' ? 2.4 : 1.8} aria-hidden="true" />
+								{/if}
+								<span>не я</span>
+							</button>
+							<Popover align="right" panelClass="w-48">
+								{#snippet trigger({ toggle })}
+									<button
+										type="button"
+										onclick={toggle}
+										aria-label="Изменить или скрыть фразу"
+										title="Изменить или скрыть"
+										class="grid size-8 shrink-0 place-items-center rounded text-[#a49e8e] transition hover:bg-[#131a20] hover:text-[#f2ecdd] max-sm:size-10"
+									>
+										<MoreHorizontal size={15} aria-hidden="true" />
+									</button>
+								{/snippet}
+								{#snippet children({ close })}
+									<div class="flex flex-col text-[12px]">
+										<button
+											type="button"
+											onclick={() => {
+												openEdit(x, k);
+												close();
+											}}
+											class="inline-flex min-h-9 items-center gap-2 rounded px-2 text-left text-[#f2ecdd] transition hover:bg-[#131a20] max-sm:min-h-10"
+										>
+											<Pencil size={14} aria-hidden="true" /> Исправить текст
+										</button>
+										<button
+											type="button"
+											onclick={() => {
+												hideRow(x, !x.hidden);
+												close();
+											}}
+											class="inline-flex min-h-9 items-center gap-2 rounded px-2 text-left transition hover:bg-[#131a20] max-sm:min-h-10 {x.hidden ? 'text-[#a9bb95]' : 'text-[#e08a78]'}"
+										>
+											{#if x.hidden}
+												<Eye size={14} aria-hidden="true" /> Вернуть фразу
+											{:else}
+												<EyeOff size={14} aria-hidden="true" /> Скрыть фразу
+											{/if}
+										</button>
+									</div>
+								{/snippet}
+							</Popover>
+						{/if}
 					</li>
 				{/each}
 			</ul>

@@ -33,20 +33,43 @@ export function secs(t: string) {
 }
 export const tzMin = () => -new Date().getTimezoneOffset();
 
-/** Split text into plain and matching parts for case-insensitive highlighting. */
-export function splitHits(text: string, q: string): { s: string; hit: boolean }[] {
-	const term = q.trim().toLowerCase();
-	if (term.length < 2) return [{ s: text, hit: false }];
-	const low = text.toLowerCase();
-	const out: { s: string; hit: boolean }[] = [];
-	let i = 0;
-	for (;;) {
-		const j = low.indexOf(term, i);
-		if (j < 0) break;
-		if (j > i) out.push({ s: text.slice(i, j), hit: false });
-		out.push({ s: text.slice(j, j + term.length), hit: true });
-		i = j + term.length;
+const RU_ENDINGS = [
+	'иями', 'ями', 'ами', 'ого', 'его', 'ому', 'ему', 'ыми', 'ими', 'ать', 'ять', 'ить', 'еть', 'уть', 'ыть',
+	'ешь', 'ишь', 'ете', 'ите', 'ала', 'яла', 'али', 'яли', 'ало', 'яло', 'ах', 'ях', 'ам', 'ям', 'ов', 'ев',
+	'ей', 'ой', 'ом', 'ем', 'им', 'ым', 'ий', 'ый', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ую', 'юю', 'ия', 'ие',
+	'ию', 'ии', 'ья', 'ье', 'ьи', 'ью', 'у', 'ю', 'а', 'я', 'ы', 'и', 'е', 'о', 'ь'
+];
+
+/** Same Russian stemmer as pc/textsearch.py: strip a common ending, keep >=3 chars. */
+export function stemRu(word: string): string {
+	let w = word.toLowerCase().replace(/ё/g, 'е');
+	if (w.length > 5 && (w.endsWith('ся') || w.endsWith('сь'))) w = w.slice(0, -2);
+	for (const e of RU_ENDINGS) {
+		if (w.endsWith(e) && w.length - e.length >= 3) return w.slice(0, -e.length);
 	}
-	if (i < text.length) out.push({ s: text.slice(i), hit: false });
+	return w;
+}
+
+/** Highlight words that match the query by exact start or by Russian stem. */
+export function splitHits(text: string, q: string): { s: string; hit: boolean }[] {
+	const stems = (q.toLowerCase().replace(/ё/g, 'е').match(/[a-zа-я0-9]+/g) ?? [])
+		.map(stemRu)
+		.filter((s) => s.length >= 2);
+	if (!stems.length) return [{ s: text, hit: false }];
+	const out: { s: string; hit: boolean }[] = [];
+	let last = 0;
+	const re = /[a-zа-я0-9]+/gi;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(text))) {
+		const word = m[0];
+		const low = word.toLowerCase().replace(/ё/g, 'е');
+		const ws = stemRu(word);
+		const hit = stems.some((s) => low.startsWith(s) || ws.startsWith(s));
+		if (!hit) continue;
+		if (m.index > last) out.push({ s: text.slice(last, m.index), hit: false });
+		out.push({ s: word, hit: true });
+		last = m.index + word.length;
+	}
+	if (last < text.length) out.push({ s: text.slice(last), hit: false });
 	return out.length ? out : [{ s: text, hit: false }];
 }

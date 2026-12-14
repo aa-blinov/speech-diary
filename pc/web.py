@@ -28,8 +28,11 @@ import numpy as np
 import speaker
 import config
 import insights
+import mobile
 import profanity
+import segments
 import store
+import textsearch
 
 AUDIO = str(config.AUDIO)
 TRANS = str(config.TRANS)
@@ -166,7 +169,7 @@ def done_files():
         return set()
 
 
-def load_segments(date):
+def load_segments(date, include_hidden=False):
     p = os.path.join(TRANS, date + ".jsonl")
     if not os.path.exists(p):
         return []
@@ -183,11 +186,14 @@ def load_segments(date):
             except Exception:
                 continue
             text = (o.get("text") or "").strip()
+            hidden = bool(o.get("hidden"))
+            if hidden and not include_hidden:
+                continue
             # rows without a single letter or digit are silence artefacts;
             # dropping them here keeps /api/day.total equal to state.segments
             if not re.search(r"[0-9A-Za-zА-Яа-яЁё]", text):
                 continue
-            segs.append({"t0": t0, "t1": t1, "text": text,
+            segs.append({"t0": t0, "t1": t1, "text": text, "hidden": hidden,
                          "file": o.get("file", ""), "sim": o.get("sim")})
     segs.sort(key=lambda s: s["t0"])
     return segs
@@ -198,19 +204,31 @@ def dates_available():
     return sorted(d for d in ds if DATE_RE.match(d))
 
 
-def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0):
-    """Substring search across every day, newest first. Returns (hits, total).
+def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0, days=None):
+    """Word search with Russian endings, across days newest first.
 
-    `shift` (minutes) moves the reported time of day the same way /api/day does,
-    so a hit's time matches the row it points at; the date stays the file's date.
+    "Караганда" finds "Караганду" and "Караганде"; several words are combined
+    with AND. Hidden rows are skipped. `days` limits the search to the last N
+    days ending today (phone date). `shift` moves the reported time of day the
+    same way /api/day does.
     """
-    q = (term or "").strip().lower()
-    if len(q) < 2:
+    q = (term or "").strip()
+    stems = textsearch.query_stems(q)
+    if len(q) < 2 or not stems:
         return [], 0
+    cutoff = None
+    if days:
+        try:
+            cutoff = (dt.date.fromisoformat(phone_today())
+                      - dt.timedelta(days=int(days) - 1)).isoformat()
+        except Exception:
+            cutoff = None
     hits = []
     total = 0
-    for path in sorted(glob.glob(os.path.join(TRANS, "*.jsonl")), reverse=True):
+    for path in sorted(glob.glob(os.path.join(TRANS, "*" + ".jsonl")), reverse=True):
         date = os.path.basename(path)[:-6]
+        if cutoff and date < cutoff:
+            continue
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.readlines()
@@ -218,14 +236,16 @@ def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0):
             continue
         found = []
         for line in lines:
-            if not line.strip() or q not in line.lower():
+            if not line.strip():
                 continue
             try:
                 row = json.loads(line)
             except Exception:
                 continue
+            if row.get("hidden"):
+                continue
             text = row.get("text") or ""
-            if q not in text.lower():
+            if not textsearch.text_matches(text, stems):
                 continue
             found.append((row.get("start") or "", text))
         # a day file is appended in processing order, which can differ from
@@ -386,6 +406,103 @@ def feed_marks(segs):
         return {}
 
 
+def task_key(text):
+    return re.sub(r"\s+", " ", str(text)).strip().lower().rstrip(" .!?")
+
+
+def build_all_tasks():
+    """Open tasks across all days, deduplicated by text; done ones at the end."""
+    done_map = store.get_all_tasks()
+    merged = {}
+    for date, data in store.insights_ok():
+        for raw in data.get("tasks") or []:
+            text = re.sub(r"\s+", " ", str(raw)).strip()
+            key = task_key(text)
+            if not key:
+                continue
+            item = merged.setdefault(key, {"key": key, "text": text, "dates": [], "doneDates": []})
+            if date not in item["dates"]:
+                item["dates"].append(date)
+            if done_map.get((date, text), False) and date not in item["doneDates"]:
+                item["doneDates"].append(date)
+    open_items, done_items = [], []
+    for item in merged.values():
+        item["dates"].sort(reverse=True)
+        item["done"] = len(item["doneDates"]) >= len(item["dates"])
+        (done_items if item["done"] else open_items).append(item)
+    open_items.sort(key=lambda x: x["dates"][0], reverse=True)
+    done_items.sort(key=lambda x: x["dates"][0], reverse=True)
+    return open_items + done_items
+
+
+def task_occurrences(text):
+    """Every (date, exact_text) of a task matching the text, ignoring case/dots."""
+    key = task_key(text)
+    out = []
+    for date, data in store.insights_ok():
+        for raw in data.get("tasks") or []:
+            t = re.sub(r"\s+", " ", str(raw)).strip()
+            if task_key(t) == key:
+                out.append((date, t))
+    return out
+
+
+def build_review(days=7, end=None):
+    """Local multi-day review built from the latest insight of each day."""
+    days = max(1, min(365, int(days or 7)))
+    end = clean_date(end) or phone_today()
+    start = (dt.date.fromisoformat(end) - dt.timedelta(days=days - 1)).isoformat()
+    done_map = store.get_all_tasks()
+    counters = {k: {} for k in ("people", "places", "topics", "money", "health",
+                                "curious", "promises", "open")}
+    mood_labels, energies = {}, []
+    tasks_total = tasks_done = 0
+    open_tasks, seen_tasks, dates = [], set(), []
+    for date, data in store.insights_ok():
+        if date < start or date > end:
+            continue
+        dates.append(date)
+        for field, counter in counters.items():
+            for raw in data.get(field) or []:
+                s = re.sub(r"\s+", " ", str(raw)).strip()
+                if s:
+                    counter[s] = counter.get(s, 0) + 1
+        mood = data.get("mood") if isinstance(data.get("mood"), dict) else {}
+        if mood.get("label"):
+            mood_labels[str(mood["label"])] = mood_labels.get(str(mood["label"]), 0) + 1
+        if isinstance(mood.get("energy"), (int, float)):
+            energies.append(float(mood["energy"]))
+        for raw in data.get("tasks") or []:
+            t = re.sub(r"\s+", " ", str(raw)).strip()
+            if not t:
+                continue
+            tasks_total += 1
+            if done_map.get((date, t), False):
+                tasks_done += 1
+            else:
+                key = task_key(t)
+                if key not in seen_tasks:
+                    seen_tasks.add(key)
+                    open_tasks.append({"text": t, "date": date})
+
+    def top(counter, n=8):
+        return [{"text": k, "count": v}
+                for k, v in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:n]]
+
+    return {
+        "days": days, "from": start, "to": end, "dates": dates,
+        "mood": {
+            "top": top(mood_labels, 3),
+            "energyAvg": round(sum(energies) / len(energies), 1) if energies else None,
+        },
+        "topics": top(counters["topics"]), "people": top(counters["people"]),
+        "places": top(counters["places"]), "money": top(counters["money"], 10),
+        "health": top(counters["health"]), "curious": top(counters["curious"]),
+        "promises": top(counters["promises"], 10), "open": top(counters["open"], 10),
+        "tasks": {"total": tasks_total, "done": tasks_done, "open": open_tasks[:30]},
+    }
+
+
 def feed_row(s, marks=None):
     # offsets come from the unshifted timestamps: with a client in another
     # timezone the "this is me" button would cut the wrong fragment
@@ -396,13 +513,18 @@ def feed_row(s, marks=None):
         off_a = (s.get("raw0", s["t0"]) - fs).total_seconds()
         off_b = (s.get("raw1", s["t1"]) - fs).total_seconds()
     mark = marks.get((s["file"], mark_off(off_a))) if marks else None
+    raw_t0 = s.get("raw0", s["t0"])
+    raw_t1 = s.get("raw1", s["t1"])
     return {"t": s["t0"].strftime("%H:%M:%S"), "text": s["text"],
             "sim": s["sim"], "file": s["file"], "mark": mark,
+            "hidden": bool(s.get("hidden")),
             "t0": s["t0"].isoformat(), "t1": s["t1"].isoformat(),
+            # unshifted phone-time timestamps: the key for editing/hiding a row
+            "r0": raw_t0.isoformat(), "r1": raw_t1.isoformat(),
             "a": off_a, "b": off_b}
 
 
-def day_feed(date, tz=None, offset=0, limit=200, around=None):
+def day_feed(date, tz=None, offset=0, limit=200, around=None, include_hidden=False):
     """Newest-first page of a day, so history is not capped at the live feed.
 
     `around` ("HH:MM:SS", in the client's time) picks the page that holds the
@@ -410,12 +532,13 @@ def day_feed(date, tz=None, offset=0, limit=200, around=None):
     response `offset` says where it starts.
     """
     shift = (tz - phone_offset()) if tz is not None else 0
-    segs = load_segments(date)
+    segs = load_segments(date, include_hidden=include_hidden)
     if shift:
         segs = [{"t0": s["t0"] + dt.timedelta(minutes=shift),
                  "t1": s["t1"] + dt.timedelta(minutes=shift),
                  "raw0": s["t0"], "raw1": s["t1"],
-                 "text": s["text"], "file": s["file"], "sim": s["sim"]} for s in segs]
+                 "text": s["text"], "file": s["file"], "sim": s["sim"],
+                 "hidden": s.get("hidden", False)} for s in segs]
     rev = segs[::-1]
     if around:
         m = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", around)
@@ -494,6 +617,10 @@ def build_state(date, tz=None, with_feed=True):
     recent = segs[-80:][::-1] if with_feed else []
     marks = feed_marks(recent)
     feed = [feed_row(s, marks) for s in recent]
+    try:
+        watcher_age = max(0.0, now - os.path.getmtime(str(config.ROOT / "watch.lock")))
+    except OSError:
+        watcher_age = None
 
     rating = rating_state()
     if rating and rating.get("stale") and os.path.exists(speaker.PROFILE):
@@ -517,7 +644,7 @@ def build_state(date, tz=None, with_feed=True):
                   "lastAge": (now - last_chunk["mtime"]) if last_chunk else None,
                   "synced": st_connected(),
                   "beatAge": beat_age, "beatSrc": status.get("src"), "chunkAge": chunk_age,
-                  "chunkLen": config.CHUNK_SECONDS},
+                  "chunkLen": config.CHUNK_SECONDS, "watcherAge": watcher_age},
         "pipeline": {"done": len(done), "pending": len(pending),
                      "lastRun": (now - os.path.getmtime(PIPELINE_LOG)) if os.path.exists(PIPELINE_LOG) else None,
                      "tail": tail(PIPELINE_LOG, 6)},
@@ -768,17 +895,63 @@ class Handler(BaseHTTPRequestHandler):
                 req = self._body()
                 if not isinstance(req, dict):
                     raise ValueError("bad json")
-                d = clean_date(req.get("date"))
                 text = req.get("text")
                 done = req.get("done")
-                if not d or not isinstance(text, str) or not text.strip() or len(text) > 500:
+                if not isinstance(text, str) or not text.strip() or len(text) > 500:
                     raise ValueError("bad task")
                 if not isinstance(done, bool):
                     raise ValueError("bad done")
-                store.set_task(d, text, done)
+                if req.get("global") is True:
+                    # one checkbox in the cross-day task list ticks every day
+                    for d, t in task_occurrences(text):
+                        store.set_task(d, t, done)
+                else:
+                    d = clean_date(req.get("date"))
+                    if not d:
+                        raise ValueError("bad task")
+                    store.set_task(d, text, done)
                 self._json({"ok": True})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)}, 400)
+            return
+        if path == "/api/segment":
+            try:
+                req = self._body()
+                if not isinstance(req, dict):
+                    raise ValueError("bad json")
+                file = os.path.basename(str(req.get("file") or ""))
+                start, end = str(req.get("start") or ""), str(req.get("end") or "")
+                if not NAME_RE.match(file) or not start or not end:
+                    raise ValueError("bad segment")
+                text = req.get("text") if "text" in req else None
+                if text is not None and not isinstance(text, str):
+                    raise ValueError("bad text")
+                hidden = req.get("hidden") if "hidden" in req else None
+                if hidden is not None and not isinstance(hidden, bool):
+                    raise ValueError("bad hidden")
+                row = segments.edit_row(file, start, end, text=text, hidden=hidden)
+                if row is None:
+                    self._json({"ok": False, "error": "not found"}, 404)
+                    return
+                self._json({"ok": True, "row": row})
+            except segments.Busy as e:
+                self._json({"ok": False, "error": str(e)}, 503)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            return
+        if path == "/api/ask":
+            try:
+                req = self._body()
+                q = str((req if isinstance(req, dict) else {}).get("q") or "").strip()
+                if len(q) < 2 or len(q) > 300:
+                    raise ValueError("вопрос должен быть от 2 до 300 символов")
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+                return
+            try:
+                self._json({"ok": True, **insights.answer_question(q)})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 500)
             return
         if path == "/api/insights":
             try:
@@ -1010,7 +1183,8 @@ class Handler(BaseHTTPRequestHandler):
             if aerr:
                 self._json({"error": aerr}, 400)
                 return
-            self._json(day_feed(date, tz, offset, limit, around))
+            include_hidden = q.get("hidden", ["0"])[0] == "1"
+            self._json(day_feed(date, tz, offset, limit, around, include_hidden=include_hidden))
             return
         if path == "/api/days":
             month = q.get("month", [""])[0]
@@ -1033,9 +1207,15 @@ class Handler(BaseHTTPRequestHandler):
             if terr:
                 self._json({"error": terr}, 400)
                 return
+            try:
+                days = int(q.get("days", ["0"])[0])
+            except ValueError:
+                days = 0
+            if days < 0 or days > 3650:
+                days = 0
             shift = (tz - phone_offset()) if tz is not None else 0
-            hits, total = search_transcripts(term, offset, limit, shift=shift)
-            self._json({"hits": hits, "total": total, "offset": offset})
+            hits, total = search_transcripts(term, offset, limit, shift=shift, days=days or None)
+            self._json({"hits": hits, "total": total, "offset": offset, "days": days})
             return
         if path == "/api/versions":
             d = clean_date(q.get("date", [""])[0])
@@ -1052,12 +1232,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json({"builds": store.list_builds(d, 20)})
             return
+        if path == "/api/tasks/all":
+            self._json({"tasks": build_all_tasks()})
+            return
         if path == "/api/tasks":
             d = clean_date(q.get("date", [""])[0])
             if d == "":
                 self._json({"error": "bad date"}, 400)
                 return
             self._json({"tasks": store.get_tasks(d) if d else {}})
+            return
+        if path == "/api/review":
+            try:
+                days = int(q.get("days", ["7"])[0])
+            except ValueError:
+                days = 7
+            d = clean_date(q.get("end", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            self._json(build_review(days, d or None))
             return
         if path == "/api/settings":
             cfg = insights.get_config()
@@ -1074,15 +1268,49 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/audio" or path.startswith("/audio/"):
             name = os.path.basename(urllib.parse.unquote(path[len("/audio/"):])) if path.startswith("/audio/") else ""
             p = os.path.join(AUDIO, name)
-            if NAME_RE.match(name) and os.path.isfile(p):
-                with open(p, "rb") as f:
-                    data = f.read()
-                self._send_bytes(data, "audio/ogg")
-            else:
+            if not (NAME_RE.match(name) and os.path.isfile(p)):
                 self.send_error(404)
+                return
+            size = os.path.getsize(p)
+            start, end, status = 0, size - 1, 200
+            rng = self.headers.get("Range", "")
+            if rng:
+                m = re.match(r"^bytes=(\d*)-(\d*)$", rng.strip())
+                if not m or (not m.group(1) and not m.group(2)):
+                    self.send_error(416)
+                    return
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = int(m.group(2)) if m.group(2) else size - 1
+                else:
+                    start = max(0, size - int(m.group(2)))
+                    end = size - 1
+                if start >= size or end < start:
+                    self.send_error(416)
+                    return
+                end = min(end, size - 1)
+                status = 206
+            length = end - start + 1
+            self.send_response(status)
+            self.send_header("Content-Type", "audio/ogg")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if self.command != "HEAD":
+                with open(p, "rb") as f:
+                    f.seek(start)
+                    left = length
+                    while left > 0:
+                        chunk = f.read(min(65536, left))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
             return
         if path in ("/app", "/app/"):
-            self._send_bytes(render_phone().encode("utf-8"), "text/html; charset=utf-8", cache="no-store")
+            self._send_bytes(mobile.HTML.encode("utf-8"), "text/html; charset=utf-8", cache="no-store")
             return
         rel = urllib.parse.unquote(path.lstrip("/"))
         if not rel or rel.endswith("/"):

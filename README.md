@@ -151,6 +151,14 @@ cp config.example.json config.local.json
 | `llm_models` | comma-separated model list, free ones by default |
 | `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |
 | `access_token` | optional shared secret; when set, every page and API call needs it |
+| `backup_keep` | how many daily backup zips to keep in `backups/` (default 10) |
+
+On the phone, `rec.sh` accepts `KEEP_DAYS` (default 0 = keep every recording
+forever). Set it, for example `KEEP_DAYS=30`, to delete chunks older than 30
+days from `/sdcard/rec`; Syncthing then removes them on the computer too, while
+transcripts, `diary.db` and search stay. Backups are made by the watcher once a
+day into `backups/diary-*.zip`: a consistent copy of `diary.db`, all transcript
+files and the voice vectors (audio is not included).
 
 With `access_token` set, open the dashboard once as
 `http://<computer-ip>:8090/?token=<token>`: the server stores it in an HttpOnly
@@ -176,19 +184,34 @@ One page per day, addressed as `#/YYYY-MM-DD`:
 - feed: the day's phrases, paged in both directions, with the voice filter;
   "это я" and "не я" marks stay visible on the row and are saved in the
   database, so a reload keeps them; clicking the same mark again removes it,
-  clicking the other one switches it;
-- insights panel (right on desktop, a "Фразы | Итоги" switch on the phone):
+  clicking the other one switches it. The time plays just that phrase from the
+  chunk (Range requests make seeking instant), the menu on the row edits the
+  text or hides the phrase from the feed, counts, search and insights (the
+  "скрытые" toggle shows hidden rows and lets you bring them back);
+- insights panel (right on desktop, an "Итоги" tab on the phone):
   summary, topics as separate lines, tasks with checkboxes, promises,
   decisions, ideas, "необычное", the quote of the day, mood, extra groups
   (people, places, money, health, open questions), versions, rebuild and the
-  build log;
-- search: results grouped by day; a hit opens the day at that phrase, scrolls
-  to it and highlights the query.
+  build log; the "обзор" button aggregates 7 or 30 days: mood and energy,
+  topics, people, places, money, health, promises, open questions and tasks;
+- tasks button in the header: one list of open tasks across all days,
+  deduplicated by text; ticking one there ticks every day it appears in;
+- search: word search with Russian endings ("Караганда" finds "Караганду"),
+  a period filter (all time / today / 7 / 30 days), results grouped by day; a
+  hit opens the day at that phrase and highlights it; "Спросить архив" asks the
+  LLM gateway to answer the question from the best-matching phrases and day
+  summaries and lists the sources (falls back to the matching phrases if the
+  model is unavailable).
 
-`/app` is a separate, server-rendered page for the phone: no JavaScript, a meta
-refresh every 5 seconds, recording state, the current chunk, today's totals, the
-queue and the last phrases. It exists because Chrome 83 on the test phone is too
-old for the SvelteKit bundle.
+`/app` (and the Android APK, which opens it) is a separate, framework-free
+client for the phone. It exists because Chrome 83 and the old Android WebView
+on the test phone cannot run the SvelteKit bundle. Written in plain ES2017 with
+no build step, it covers the same ground on the phone: date navigation and live
+feed with voice marks, per-phrase playback, text edits and hiding, day insights
+with versions and tasks, word search with period filter and "ask the archive",
+the 7/30-day review, cross-day tasks and the insights settings (fields and
+prompts). The page is served with `Cache-Control: no-store`, so the phone picks
+up updates on the next load.
 
 ## Day insights
 
