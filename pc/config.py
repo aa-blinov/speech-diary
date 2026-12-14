@@ -63,6 +63,11 @@ PHONE_ID = opt("phone_id", "")
 FFMPEG = opt("ffmpeg", "ffmpeg")
 ASR_MODEL = opt("asr_model", "gigaam-v4-e2e-rnnt")
 ASR_QUANT = opt("asr_quant", "int8")
+# Optional denoising of the temp ASR copy (raw opus is never changed; voice
+# embeddings still use raw audio): "off", "rnnoise" or "gentle".
+DENOISE = str(opt("denoise", "off")).strip().lower()
+DENOISE_MIX = float(opt("denoise_mix", 0.8))
+DENOISE_MODEL = Path(opt("denoise_model", str(MODELS / "sh.rnnn")))
 # 0 = auto: several worker processes only for a backlog (see pipeline.worker_count)
 ASR_WORKERS = int(opt("asr_workers", 0))
 CHUNK_SECONDS = int(opt("chunk_seconds", 60))

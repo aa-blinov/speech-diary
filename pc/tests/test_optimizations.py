@@ -281,6 +281,25 @@ class AnswerFallbackTest(unittest.TestCase):
         self.assertEqual(res["sources"][0]["date"], "2026-12-14")
 
 
+class DenoisePlanTest(unittest.TestCase):
+    def test_modes_and_missing_model(self):
+        with mock.patch.object(config, "DENOISE", "off"):
+            self.assertIsNone(pipeline.denoise_plan())
+        with mock.patch.object(config, "DENOISE", "gentle"):
+            self.assertEqual(pipeline.denoise_plan(),
+                             ("highpass=f=80,afftdn=nr=8:nf=-48:tn=1", None))
+        model = config.ROOT / "models" / "sh.rnnn"
+        model.parent.mkdir(parents=True, exist_ok=True)
+        model.write_bytes(b"model")
+        with mock.patch.multiple(config, DENOISE="rnnoise", DENOISE_MODEL=model, DENOISE_MIX=0.8):
+            af, cwd = pipeline.denoise_plan()
+            self.assertEqual(af, "aresample=48000,arnndn=m=sh.rnnn:mix=0.8,aresample=16000")
+            self.assertEqual(cwd, str(model.parent))
+        with mock.patch.multiple(config, DENOISE="rnnoise",
+                                 DENOISE_MODEL=config.ROOT / "models" / "missing.rnnn"):
+            self.assertIsNone(pipeline.denoise_plan())
+
+
 class WorkerCountTest(unittest.TestCase):
     def test_live_chunk_stays_single(self):
         self.assertEqual(pipeline.worker_count(1), 1)

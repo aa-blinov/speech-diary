@@ -186,21 +186,68 @@ def wav_samples(wav):
     return audio, sr
 
 
+def denoise_plan(mode=None):
+    """Return (ffmpeg_filter, cwd) for the temp ASR copy, or None for raw audio.
+
+    "rnnoise" uses the RNNoise model (48 kHz, then back to 16 kHz for GigaAM);
+    "gentle" is highpass + afftdn without any model. Originals stay untouched
+    and speaker embeddings are still computed from the raw decode.
+    """
+    mode = (config.DENOISE if mode is None else mode) or "off"
+    if mode == "rnnoise":
+        model = config.DENOISE_MODEL
+        if not model.exists():
+            return None
+        # arnndn parses ':' in its options, so run ffmpeg from the model folder
+        # with a bare file name (a Windows drive letter in the path breaks it).
+        af = ("aresample=48000,arnndn=m=%s:mix=%s,aresample=16000"
+              % (model.name, config.DENOISE_MIX))
+        return af, str(model.parent)
+    if mode == "gentle":
+        return "highpass=f=80,afftdn=nr=8:nf=-48:tn=1", None
+    return None
+
+
+def _decode(src, out, af=None, cwd=None):
+    cmd = [FFMPEG, "-y", "-loglevel", "error", "-i", src]
+    if af:
+        cmd += ["-af", af]
+    cmd += ["-ar", "16000", "-ac", "1", out]
+    r = subprocess.run(cmd, capture_output=True, cwd=cwd)
+    return r.returncode == 0 and os.path.exists(out)
+
+
+_denoise_warned = False
+
+
 def transcribe_chunk(name, src, model, vad):
     """Decode, recognise and embed one chunk.
 
     Returns [(rec, vector_bytes_or_None, cache_key_or_None)]. No SQLite or
     transcript writes happen here, so the same function runs in-process for a
-    live chunk and in backlog worker processes.
+    live chunk and in backlog worker processes. If denoising is enabled, only
+    the temporary ASR wav is filtered; raw audio feeds the voice embedding.
     """
+    global _denoise_warned
     with tempfile.TemporaryDirectory() as td:
-        wav = os.path.join(td, "a.wav")
-        r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
-                            "-ar", "16000", "-ac", "1", wav], capture_output=True)
-        if r.returncode != 0 or not os.path.exists(wav):
+        raw_wav = os.path.join(td, "raw.wav")
+        if not _decode(src, raw_wav):
             raise RuntimeError("ffmpeg failed")
-        segs = list(model.with_vad(vad, **VAD_OPTS).recognize(wav))
-        audio, sr = wav_samples(wav)
+        asr_wav = raw_wav
+        plan = denoise_plan()
+        if plan:
+            clean_wav = os.path.join(td, "a.wav")
+            if _decode(src, clean_wav, af=plan[0], cwd=plan[1]):
+                asr_wav = clean_wav
+            elif not _denoise_warned:
+                _denoise_warned = True
+                print(f"{time.strftime('%H:%M:%S')} WARN denoise failed, using raw audio", flush=True)
+        elif (config.DENOISE == "rnnoise" and not _denoise_warned
+              and not config.DENOISE_MODEL.exists()):
+            _denoise_warned = True
+            print(f"{time.strftime('%H:%M:%S')} WARN denoise model missing, using raw audio", flush=True)
+        segs = list(model.with_vad(vad, **VAD_OPTS).recognize(asr_wav))
+        audio, sr = wav_samples(raw_wav)
 
     start = file_start(name)
     items = []
@@ -423,7 +470,8 @@ def main():
         print("another watcher is already running")
         return 3
 
-    print(f"{time.strftime('%H:%M:%S')} watching {SRC} every {WATCH_INTERVAL}s", flush=True)
+    print(f"{time.strftime('%H:%M:%S')} watching {SRC} every {WATCH_INTERVAL}s"
+          + (f" (denoise={config.DENOISE})" if config.DENOISE not in ("", "off") else ""), flush=True)
     stop = threading.Event()
 
     def heartbeat():

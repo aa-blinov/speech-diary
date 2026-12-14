@@ -14,6 +14,8 @@
   "llm_key": "",
   "llm_models": "muse-ember-1.1-free,subq-savant-1.4-free,muse-spark-1.3-contributor",
   "asr_workers": 0,
+  "denoise": "off",
+  "denoise_mix": 0.8,
   "llm_timeout": 120,
   "access_token": "",
   "s3_endpoint": "",

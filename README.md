@@ -148,6 +148,8 @@ cp config.example.json config.local.json
 | `phone_id` | the phone's Syncthing device ID, same indicator |
 | `asr_model` | `onnx-asr` model name, default `gigaam-v4-e2e-rnnt` |
 | `asr_workers` | backlog worker processes; 0 (default) auto: up to 3 for 6+ waiting chunks, 1 for a live chunk |
+| `denoise` | temp ASR copy denoising: `off` (default), `rnnoise` (needs `models/sh.rnnn`, see `denoise.py --fetch-model`) or `gentle` (highpass + afftdn) |
+| `denoise_mix` | RNNoise blend 0..1, default 0.8; raw audio still feeds voice embeddings and is never changed |
 | `llm_key` | OpenCode Go API key for day insights (empty: insights off) |
 | `llm_models` | comma-separated model list, free ones by default |
 | `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |

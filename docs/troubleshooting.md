@@ -124,7 +124,11 @@ python denoise.py 20261215-034521.opus
 python denoise.py --all              # or --mode gentle (no model)
 ```
 
-The original `.opus` in `audio/rec` is never overwritten.
+The original `.opus` in `audio/rec` is never overwritten. The ASR pipeline can
+use the same filters on its temporary copy by setting `denoise` to `rnnoise`
+or `gentle` in `config.local.json` (`off` by default; `denoise_mix` defaults to
+0.8). If the `sh.rnnn` model is missing, the pipeline logs a warning and falls
+back to raw audio; voice embeddings are always computed from the raw decode.
 
 ## Start over
 

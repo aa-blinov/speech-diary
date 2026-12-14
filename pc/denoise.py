@@ -1,8 +1,10 @@
-"""Non-destructive noise cleanup for listening copies.
+"""Non-destructive noise cleanup for listening copies (and same filters for ASR).
 
 Original chunks in `audio/rec` are never modified: cleaned copies are written
 to `<root>/clean/<name>.opus` (48 kHz mono opus) and can be played side by side
-with the original. Two modes:
+with the original. The ASR pipeline uses the same "rnnoise"/"gentle" modes from
+`config.denoise` on its temporary wav only; raw audio still feeds voice
+embeddings. Two modes:
 
     rnnoise (default)  ffmpeg arnndn with the RNNoise model sh.rnnn, mix 0.8
                        (needs `--fetch-model` once; drops steady room/fan noise
@@ -31,7 +33,7 @@ import config
 
 MODEL_URL = ("https://raw.githubusercontent.com/GregorR/rnnoise-models/master/"
              "somnolent-hogwash-2018-09-01/sh.rnnn")
-MODEL = config.MODELS / "sh.rnnn"
+MODEL = config.DENOISE_MODEL
 OUT = config.ROOT / "clean"
 NAME_SUFFIX = ".opus"
 
