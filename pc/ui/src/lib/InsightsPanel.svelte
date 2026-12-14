@@ -111,22 +111,26 @@
 <section aria-label="Итоги дня" class="min-w-0">
 	<div class="flex items-baseline gap-3 border-b border-[#26313a] pb-2">
 		<h2 class="text-[14px] text-[#f2ecdd]">Итоги дня</h2>
-		<button
-			onclick={() => build(true, true)}
-			disabled={running}
-			class="ml-auto px-1 text-[11px] text-[#a49e8e] transition hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
-			title="Пересобрать день с начала, без опоры на прошлую версию"
-		>
-			с нуля
-		</button>
-		<button
-			onclick={() => build(true, false)}
-			disabled={running}
-			class="px-1 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
-			title="Дополнить прошлую сводку новыми фразами, не перечитывая день заново"
-		>
-			пересобрать
-		</button>
+		{#if data || running}
+			<div class="ml-auto flex items-center gap-2">
+				<button
+					onclick={() => build(true, true)}
+					disabled={running}
+					class="rounded border border-[#26313a] px-2 py-1 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+					title="Пересобрать день с начала, без опоры на прошлую версию"
+				>
+					с нуля
+				</button>
+				<button
+					onclick={() => build(true, false)}
+					disabled={running}
+					class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+					title="Дополнить прошлую сводку новыми фразами, не перечитывая день заново"
+				>
+					пересобрать
+				</button>
+			</div>
+		{/if}
 	</div>
 
 	{#if versions.length > 0}
@@ -154,11 +158,27 @@
 	{#if running}
 		<p class="mt-3 inline-flex items-center gap-2 text-[12px] text-[#a9bb95]"><span class="size-1.5 animate-pulse rounded-full bg-[#a9bb95]"></span> Собираем…</p>
 	{:else if ins?.status === 'error'}
-		<p class="mt-3 text-[12px] text-[#e0a08a]">{insError(ins)}</p>
+		<div class="mt-3 flex flex-wrap items-center gap-3">
+			<p class="text-[12px] text-[#e0a08a]">{insError(ins)}</p>
+			<button
+				onclick={() => build(true, false)}
+				class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] max-sm:min-h-9"
+			>
+				повторить
+			</button>
+		</div>
 	{:else if ins?.status === 'empty'}
 		<p class="mt-3 text-[12px] text-[#a49e8e]">За день мало речи для итогов.</p>
 	{:else if loaded && (!ins || ins.status === 'none')}
-		<p class="mt-3 text-[12px] text-[#a49e8e]">Итогов за этот день ещё нет. <button onclick={() => build(false)} class="text-[#e2674c] underline underline-offset-4">Собрать</button></p>
+		<div class="mt-4 flex flex-wrap items-center gap-3">
+			<p class="text-[12px] text-[#a49e8e]">Итогов за этот день ещё нет.</p>
+			<button
+				onclick={() => build(false)}
+				class="rounded border border-[#26313a] px-3 py-1.5 text-[12px] text-[#f2ecdd] transition hover:border-[#a9bb95]/60 hover:bg-[#a9bb95]/10 max-sm:min-h-10"
+			>
+				Собрать итоги
+			</button>
+		</div>
 	{/if}
 
 	{#if data}
