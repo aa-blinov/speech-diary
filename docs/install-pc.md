@@ -137,6 +137,15 @@ exits with code 3 when another watcher is alive; `run_web.bat` and
 `run_watch.bat` exit on 3 instead of starting another restart loop, so logging
 in twice or running the startup shortcut again does not pile up processes.
 
+Offsite backup: add `s3_endpoint`, `s3_region`, `s3_bucket`, `s3_key_id` and
+`s3_secret_key` to `config.local.json` (boto3 is in `requirements.txt`).
+`python s3backup.py` uploads a fresh snapshot zip and the text export; audio
+upload is off by default (`s3_audio: false`), set `s3_audio: true` only if
+you really want audio offsite. Register `run_s3.bat` hourly with "Run task as
+soon as possible after a missed start" (the watcher also spawns a background
+sync when the last one is older than `s3_sync_hours`). `python export.py`
+writes `backups/diary-text-latest.txt` locally.
+
 Dashboard at logon: the same, with `windows/start-dashboard.vbs`.
 
 After a reboot everything returns once the Windows user logs in: the Startup

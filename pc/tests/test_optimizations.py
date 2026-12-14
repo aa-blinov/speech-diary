@@ -1,5 +1,6 @@
 """Tests for the optimisation batch: vector cache, FTS5 search, compaction, LLM chain."""
 import atexit
+import hashlib
 import json
 import os
 import shutil
@@ -16,9 +17,12 @@ atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
 
 import numpy as np
 
+import backup
 import config
+import export as export_mod
 import insights
 import pipeline
+import s3backup
 import searchindex
 import speaker
 import store
@@ -287,6 +291,142 @@ class WorkerCountTest(unittest.TestCase):
         self.assertLessEqual(pipeline.worker_count(20), 3)
         self.assertEqual(pipeline.worker_count(20, configured=4), 4)
         self.assertEqual(pipeline.worker_count(2, configured=4), 2)
+
+
+class _Fake404(Exception):
+    response = {"Error": {"Code": "404"}}
+
+
+class FakeS3:
+    """In-memory S3 stub: put/head/list/delete mirror what s3backup uses."""
+
+    def __init__(self):
+        self.objects = {}
+        self.puts = []
+        self.deletes = []
+
+    def head_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise _Fake404()
+        data = self.objects[Key]
+        return {"ETag": '"%s"' % hashlib.md5(data).hexdigest(), "ContentLength": len(data)}
+
+    def put_object(self, Bucket, Key, Body, ContentType=None):
+        data = Body.read() if hasattr(Body, "read") else Body
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        self.objects[Key] = bytes(data)
+        self.puts.append(Key)
+
+    def list_objects_v2(self, Bucket, Prefix="", ContinuationToken=None):
+        items = [{"Key": k, "Size": len(v)} for k, v in sorted(self.objects.items())
+                 if k.startswith(Prefix)]
+        return {"Contents": items, "IsTruncated": False}
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop(Key, None)
+        self.deletes.append(Key)
+
+
+class ExportAndS3Test(unittest.TestCase):
+    def setUp(self):
+        audio = config.ROOT / "audio-test"
+        if audio.exists():
+            shutil.rmtree(audio)
+        audio.mkdir(parents=True)
+        self.audio = audio
+        self.fake = FakeS3()
+        patcher = mock.patch.multiple(
+            config,
+            S3_ENDPOINT="https://s3.example.test", S3_REGION="eu-central-003",
+            S3_KEY_ID="key", S3_SECRET_KEY="secret", S3_BUCKET="bucket-test",
+            S3_PREFIX="diary", S3_KEEP=2, S3_AUDIO=True, S3_AUDIO_KEEP_DAYS=0,
+            S3_SYNC_HOURS=1, AUDIO=audio,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cpatcher = mock.patch.object(s3backup, "client", return_value=self.fake)
+        cpatcher.start()
+        self.addCleanup(cpatcher.stop)
+        _write_day("2026-12-14", [
+            _row("20261214-100000.opus", "2026-12-14T10:00:01.000", "2026-12-14T10:00:03.000",
+                 "В Караганде был отель рядом с парком."),
+            _row("20261214-100000.opus", "2026-12-14T10:00:05.000", "2026-12-14T10:00:07.000",
+                 "Скрытая строка не для экспорта.", hidden=True),
+        ])
+        store.put_insight("2026-12-14", "h", "ok", "test-model",
+                          {"summary": "Тестовая сводка дня.", "mood": {"label": "спокойно", "energy": 4},
+                           "topics": ["Караганда"], "tasks": ["Собрать вещи"]}, [])
+
+    def test_text_export_readable_and_skips_hidden(self):
+        info = export_mod.write_export()
+        self.assertGreater(info["bytes"], 100)
+        self.assertTrue(os.path.exists(info["dated"]))
+        with open(info["latest"], encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("ТЕКСТОВАЯ ВЫЖИМКА", text)
+        self.assertIn("Тестовая сводка дня.", text)
+        self.assertIn("Настроение: спокойно, энергия 4", text)
+        self.assertIn("[ ] Собрать вещи", text)
+        self.assertIn("10:00:01  В Караганде был отель рядом с парком.", text)
+        self.assertNotIn("Скрытая строка не для экспорта.", text)
+
+    def test_s3_sync_zip_text_audio_and_incremental(self):
+        for name in ("20261214-100000.opus", "20261214-100100.opus"):
+            (self.audio / name).write_bytes(b"opus-" + name.encode())
+        res = s3backup.run(quiet=True, audio=True)
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(res["zip"]["key"].startswith("diary/backups/diary-"))
+        self.assertTrue(res["text"]["datedKey"].startswith("diary/text/diary-text-"))
+        self.assertIn("diary/text/latest.txt", self.fake.objects)
+        self.assertIn("diary/audio/2026-12-14/20261214-100000.opus", self.fake.objects)
+        self.assertEqual(res["audio"]["uploaded"], 2)
+        puts_after_first = list(self.fake.puts)
+
+        # second run: everything already there, nothing re-uploaded
+        res2 = s3backup.run(quiet=True, audio=True)
+        self.assertTrue(res2["ok"], res2)
+        self.assertEqual(res2["audio"]["uploaded"], 0)
+        self.assertEqual(res2["audio"]["skipped"], 2)
+        new_puts = self.fake.puts[len(puts_after_first):]
+        self.assertFalse(any("/audio/" in k for k in new_puts))
+
+        # one new chunk: only that chunk is uploaded
+        (self.audio / "20261214-100200.opus").write_bytes(b"opus-3")
+        res3 = s3backup.run(quiet=True, audio=True)
+        self.assertEqual(res3["audio"]["uploaded"], 1)
+        self.assertEqual(res3["audio"]["skipped"], 2)
+        self.assertIn("diary/audio/2026-12-14/20261214-100200.opus", self.fake.objects)
+
+    def test_s3_no_audio_and_unconfigured(self):
+        (self.audio / "20261214-100000.opus").write_bytes(b"opus")
+        with mock.patch.object(config, "S3_AUDIO", False):
+            res = s3backup.run(quiet=True)
+            self.assertTrue(res["ok"])
+            self.assertFalse(res["audio"]["enabled"])
+            self.assertFalse(any("/audio/" in k for k in self.fake.objects))
+        res = s3backup.run(quiet=True, audio=False)
+        self.assertTrue(res["ok"])
+        self.assertFalse(any("/audio/" in k for k in self.fake.objects))
+        with mock.patch.object(config, "S3_BUCKET", ""):
+            self.assertFalse(s3backup.configured())
+            self.assertTrue(s3backup.run(quiet=True).get("skipped"))
+
+    def test_s3_remote_zip_pruned_to_keep_days(self):
+        # S3_KEEP=2 days: snapshots dated 3+ days ago are pruned, recent ones stay
+        import datetime as _dt
+        today = _dt.date.today()
+        old = (today - _dt.timedelta(days=4)).strftime("%Y%m%d")
+        old2 = (today - _dt.timedelta(days=3)).strftime("%Y%m%d")
+        recent = (today - _dt.timedelta(days=1)).strftime("%Y%m%d")
+        for stamp in (old + "-000000", old2 + "-000000", recent + "-000000"):
+            self.fake.objects[f"diary/backups/diary-{stamp}.zip"] = b"z"
+        res = s3backup.run(quiet=True, audio=False)
+        self.assertTrue(res["ok"], res)
+        keys = sorted(k for k in self.fake.objects if k.startswith("diary/backups/"))
+        self.assertFalse(any(old in k or old2 in k for k in keys))
+        self.assertTrue(any(recent + "-000000" in k for k in keys))
+        self.assertTrue(any(os.path.basename(res["zip"]["key"]) in k for k in keys))
 
 
 if __name__ == "__main__":

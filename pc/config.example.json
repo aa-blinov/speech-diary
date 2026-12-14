@@ -16,6 +16,16 @@
   "asr_workers": 0,
   "llm_timeout": 120,
   "access_token": "",
+  "s3_endpoint": "",
+  "s3_region": "",
+  "s3_key_id": "",
+  "s3_secret_key": "",
+  "s3_bucket": "",
+  "s3_prefix": "diary",
+  "s3_keep": 30,
+  "s3_audio": false,
+  "s3_audio_keep_days": 0,
+  "s3_sync_hours": 1,
   "llm_refresh_hours": 6,
   "llm_max_tokens": 6000
 }

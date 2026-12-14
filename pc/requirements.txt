@@ -5,3 +5,6 @@ numpy==2.5.5
 
 # Эмбеддинги голоса (CAM++) для отметки «это я»
 sherpa-onnx==2.0.4
+
+# Offsite S3-compatible backup (Backblaze B2)
+boto3>=1.34

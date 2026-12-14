@@ -20,14 +20,15 @@ BACKUP_DIR = config.ROOT / "backups"
 KEEP = int(getattr(config, "BACKUP_KEEP", 10))
 
 
-def backup(force=False):
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    now = time.time()
-    existing = sorted(BACKUP_DIR.glob("diary-*.zip"),
-                      key=lambda p: p.stat().st_mtime, reverse=True)
-    if not force and existing and now - existing[0].stat().st_mtime < 20 * 3600:
-        return None
-    out = BACKUP_DIR / ("diary-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S") + ".zip")
+def snapshot_zip(out):
+    """Write a consistent backup zip to `out` atomically.
+
+    Used by the local daily backup and by the hourly S3 snapshot, so both
+    contain the same set: SQLite DB (backup API), transcripts, voice vectors.
+    Audio is separate (incremental upload in s3backup.py).
+    """
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
     tmpdir = Path(tempfile.mkdtemp(prefix="diary-backup-"))
     try:
         db = config.ROOT / "diary.db"
@@ -41,7 +42,7 @@ def backup(force=False):
             finally:
                 dst.close()
                 src.close()
-        tmp_zip = out.with_suffix(".zip.tmp")
+        tmp_zip = Path(str(out) + ".tmp")
         with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
             if db_copy.exists():
                 z.write(db_copy, "diary.db")
@@ -50,16 +51,28 @@ def backup(force=False):
             for p in sorted(config.ROOT.glob("voice_*.npy")):
                 z.write(p, p.name)
         os.replace(tmp_zip, out)
-        existing = sorted(BACKUP_DIR.glob("diary-*.zip"),
-                          key=lambda p: p.stat().st_mtime, reverse=True)
-        for old in existing[max(1, KEEP):]:
-            try:
-                old.unlink()
-            except OSError:
-                pass
-        return str(out)
+        return out
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def backup(force=False):
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    existing = sorted(BACKUP_DIR.glob("diary-*.zip"),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+    if not force and existing and now - existing[0].stat().st_mtime < 20 * 3600:
+        return None
+    out = BACKUP_DIR / ("diary-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S") + ".zip")
+    snapshot_zip(out)
+    existing = sorted(BACKUP_DIR.glob("diary-*.zip"),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in existing[max(1, KEEP):]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return str(out)
 
 
 def maybe_backup():

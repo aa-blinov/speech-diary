@@ -218,4 +218,17 @@ the raw text stays in the JSONL until the row is restored. Search and archive
 questions share `textsearch.py` (a small Russian ending stripper; question
 retrieval scores phrases by matched stems instead of requiring every word).
 `backup.py` makes a consistent SQLite copy plus transcripts and voice vectors
-into `backups/diary-*.zip` once a day, keeping `backup_keep` archives.
+into `backups/diary-*.zip` once a day, keeping `backup_keep` archives; the same
+`snapshot_zip()` helper is used by `s3backup.py` for hourly offsite snapshots.
+
+`export.py` renders the text extract: a brief per-day section from the latest
+successful insight (summary, mood, tasks with checkboxes, lists) followed by
+all visible phrases. `s3backup.py` uploads a fresh snapshot zip and the text
+export to an S3-compatible bucket under `diary/backups/` and `diary/text/`
+(with `latest.txt`), pruning snapshots and dated text older than `s3_keep`
+days. Audio upload is optional and off by default (`s3_audio`), so offsite
+storage holds text only. The watcher spawns a background sync when stale
+(`s3backup.lock`/`s3backup.state.json`, interval `s3_sync_hours`); the hourly
+`ASR S3 Backup` task runs the same `s3backup.py`. S3 credentials live only in
+`config.local.json` or environment variables; `health.py` checks the last sync
+state.

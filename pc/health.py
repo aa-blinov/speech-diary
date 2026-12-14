@@ -137,6 +137,22 @@ def collect(port=8090):
     except OSError as e:
         add("disk", False, str(e))
 
+    if getattr(config, "S3_ENDPOINT", "") and getattr(config, "S3_BUCKET", ""):
+        st = _read_json(config.ROOT / "s3backup.state.json") or {}
+        at = float(st.get("at") or 0)
+        age = (time.time() - at) if at else None
+        limit_h = max(3.0, float(getattr(config, "S3_SYNC_HOURS", 1)) * 3)
+        ok = bool(st.get("ok")) and age is not None and age <= limit_h * 3600
+        if not st:
+            detail = "no sync yet"
+        else:
+            detail = "bucket %s, last sync %s, audio %s%s" % (
+                st.get("bucket") or config.S3_BUCKET,
+                ("%.0f min ago" % (age / 60)) if age is not None else "never",
+                "on" if (st.get("audio") or {}).get("enabled") else "off",
+                (", errors: " + "; ".join(st.get("errors") or [])) if st.get("errors") else "")
+        add("s3 backup", ok, detail)
+
     return {"ok": all(c["ok"] for c in checks), "at": time.time(), "checks": checks}
 
 

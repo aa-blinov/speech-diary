@@ -68,6 +68,20 @@ ASR_WORKERS = int(opt("asr_workers", 0))
 CHUNK_SECONDS = int(opt("chunk_seconds", 60))
 BACKUP_KEEP = int(opt("backup_keep", 10))
 
+# Offsite backup to S3-compatible storage (Backblaze B2 in this install).
+# Secrets live in config.local.json or ASR_S3_* environment variables only.
+S3_ENDPOINT = opt("s3_endpoint", "")
+S3_REGION = opt("s3_region", "")
+S3_KEY_ID = opt("s3_key_id", "")
+S3_SECRET_KEY = opt("s3_secret_key", "")
+S3_BUCKET = opt("s3_bucket", "")
+S3_PREFIX = str(opt("s3_prefix", "diary")).strip("/")
+S3_KEEP = int(opt("s3_keep", 30))            # days of snapshot zips / dated text kept remotely
+# Offsite audio upload is opt-in and OFF by default: only texts (zip + text export).
+S3_AUDIO = str(opt("s3_audio", "0")).strip().lower() in ("1", "true", "yes", "on")
+S3_AUDIO_KEEP_DAYS = int(opt("s3_audio_keep_days", 0))  # 0 = keep every chunk
+S3_SYNC_HOURS = float(opt("s3_sync_hours", 1))
+
 # Optional access token. Empty means the dashboard trusts the local network.
 ACCESS_TOKEN = opt("access_token", "")
 

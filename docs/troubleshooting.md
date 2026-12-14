@@ -103,6 +103,29 @@ sides. The scheme here prevents it (a chunk enters `rec` only when complete). If
 it still happens, delete the conflict copy: the original is in place, and
 transcription only looks at `YYYYMMDD-HHMMSS.opus` names.
 
+## Background noise
+
+Measured on a one-minute chunk: room/fan noise sits around -48 dBFS RMS and is
+dominated by 100–300 Hz; active speech frames are about -30 dBFS, so SNR is
+roughly 15 dB. Original `.opus` files are never altered. Before applying any
+software filter, move the phone closer (30–50 cm), away from PC fans and off
+hard surfaces; that buys more than any denoiser. A gentle
+`highpass=f=80,afftdn=nr=8:nf=-48:tn=1` or RNNoise (`arnndn`, 48 kHz, `mix`
+around 0.8) can clean a copy for listening. Measured on a noisy empty chunk,
+RNNoise dropped RMS from -50.7 to -62.5 dB (about 12 dB) while speech chunks
+lost only 0.5–1 dB; ASR text on speech changed on quiet phrases (similarity
+0.84–0.96), and public comparisons report denoisers before ASR can raise WER,
+so transcription stays on the raw audio. `pc/denoise.py` writes non-destructive
+cleaned copies to `<root>/clean/`:
+
+```bash
+python denoise.py --fetch-model      # one-time RNNoise model sh.rnnn
+python denoise.py 20261215-034521.opus
+python denoise.py --all              # or --mode gentle (no model)
+```
+
+The original `.opus` in `audio/rec` is never overwritten.
+
 ## Start over
 
 ```bash

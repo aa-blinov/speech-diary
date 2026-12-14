@@ -364,6 +364,11 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH, workers=N
             backup.maybe_backup()
         except Exception:
             pass
+        try:
+            import s3backup
+            s3backup.maybe_spawn()
+        except Exception:
+            pass
         return len(todo)
     finally:
         try:

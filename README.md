@@ -153,6 +153,12 @@ cp config.example.json config.local.json
 | `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |
 | `access_token` | optional shared secret; when set, every page and API call needs it |
 | `backup_keep` | how many daily backup zips to keep in `backups/` (default 10) |
+| `s3_endpoint`, `s3_region`, `s3_bucket` | S3-compatible offsite backup target (Backblaze B2) |
+| `s3_key_id`, `s3_secret_key` | S3 credentials; keep them only in `config.local.json` or `ASR_S3_*` env vars |
+| `s3_prefix` | key prefix in the bucket (default `diary`) |
+| `s3_keep` | days of snapshot zips and dated text files kept remotely (default 30) |
+| `s3_audio` | optional audio upload, `false` by default: offsite backup is text only |
+| `s3_sync_hours` | minimum interval between automatic syncs (default 1 hour) |
 
 On the phone, `rec.sh` accepts `KEEP_DAYS` (default 30): chunks older than 30
 days are deleted from `/sdcard/rec`; Syncthing then removes them on the
@@ -160,6 +166,30 @@ computer too, while transcripts, `diary.db` and search stay. Set
 `KEEP_DAYS=0` to keep every recording forever. Backups are made by the watcher
 once a day into `backups/diary-*.zip`: a consistent copy of `diary.db`, all
 transcript files and the voice vectors (audio is not included).
+
+### Offsite backup and text export
+
+`export.py` writes a plain UTF-8 text extract of the diary
+(`backups/diary-text-YYYY-MM-DD.txt` and `backups/diary-text-latest.txt`):
+first a short summary per day from the latest successful insights (summary,
+mood, topics, tasks with `[ ]`/`[x]`, promises, decisions, ideas, people,
+places, money, health, open questions), then every visible phrase by day.
+It opens in any editor and survives even if SQLite or JSONL tooling is lost.
+
+`s3backup.py` uploads to the dedicated bucket (Backblaze B2 in this install):
+a fresh snapshot zip `diary/backups/diary-YYYYMMDD-HHMMSS.zip` (same content as
+the local backup: `diary.db`, transcripts, voice vectors), the text export
+`diary/text/diary-text-YYYY-MM-DD.txt` and `diary/text/latest.txt`. **Audio is
+not uploaded**: text backups only by default; `s3_audio: true` (or
+`s3backup.py --audio`) enables the optional incremental `diary/audio/` upload.
+Snapshot zips and dated text older than `s3_keep` days are pruned remotely;
+snapshots are tiny and refreshed hourly. The watcher spawns a background sync
+when the last one is older than `s3_sync_hours`, and the Windows task
+`ASR S3 Backup` (`run_s3.bat`) repeats it hourly with catch-up; `health.py`
+reports the last S3 sync. Restoring: download the latest zip, unpack
+`diary.db`, `transcripts/` and `voice_*.npy` into the data root (or just read
+the text file). S3 keys are stored only in `config.local.json` and are ignored
+by git.
 
 `python health.py` is a one-command check before shutting the PC down or
 leaving home: watcher heartbeat, dashboard API, Syncthing connection and
@@ -367,7 +397,10 @@ pc/
   voicecache.py      CAM++ vector cache in diary.db (chunk + ms offsets)
   insights.py        day summary and lists through OpenCode Go
   searchindex.py     SQLite FTS5 index over stemmed words
-  health.py          one-command status check (watcher, sync, backup, disk)
+  export.py          human-readable text export of the diary (summary + phrases)
+  s3backup.py        offsite S3/B2 backup: snapshot zip + text export (audio opt-in, off)
+  denoise.py         non-destructive cleaned listening copies (RNNoise/gentle), originals untouched
+  health.py          one-command status check (watcher, sync, backup, disk, S3)
   run_insights.bat   batch run for the scheduler
   store.py           SQLite: insights, build log, tasks, vectors, search index
   web.py             HTTP API and static dashboard
