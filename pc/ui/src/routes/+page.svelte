@@ -38,10 +38,12 @@
 
 	let st = $state<State | null>(null);
 	let err = $state('');
+	let markErr = $state('');
 	let onlyMe = $state(prefs.onlyMe);
 	let thr = $state(prefs.thr);
 	let mode = $state<'phrases' | 'insights'>(prefs.mode);
 	let busy = $state<string | null>(null);
+	let tabBtns: Record<string, HTMLButtonElement> = {};
 
 	let qInput = $state('');
 	let searchBox: SearchBox | undefined = $state();
@@ -62,8 +64,11 @@
 		route = r;
 		jumpReq = r.view === 'day' && r.t ? { t: r.t, mode: 'exact', n: ++seq } : null;
 		if (r.view === 'day') lastDay = r.day;
+		// a time deep link or a search hit must land on the phrases, even if
+		// the phone was left on the "Итоги" tab
+		if (r.view === 'day' && r.t) mode = 'phrases';
 		if (r.q) qInput = r.q;
-		else if (r.view === 'search') qInput = '';
+		else qInput = '';
 		if (r.view === 'search') cameFromSearch = false;
 	}
 	syncRoute();
@@ -78,7 +83,10 @@
 		}
 	}
 	const goDay = (d: string) => navigate(dayHash(d));
-	const leaveSearch = () => navigate(dayHash(lastDay));
+	function leaveSearch() {
+		qInput = '';
+		navigate(dayHash(lastDay));
+	}
 
 	function backToResults() {
 		if (cameFromSearch) {
@@ -120,11 +128,11 @@
 			if (!r.ok) throw new Error(String(r.status));
 			const res = (await r.json()) as { mark?: 'me' | 'neg' | null };
 			x.mark = res.mark ?? null;
-			err = '';
+			markErr = '';
 			await load();
 		} catch {
 			x.mark = prev;
-			err = negative
+			markErr = negative
 				? 'не удалось запомнить чужой голос: фрагмент короткий или сервер не ответил'
 				: 'не удалось записать голос: фрагмент короткий или сервер не ответил';
 		} finally {
@@ -180,12 +188,23 @@
 	function onSearchInput() {
 		clearTimeout(searchTimer);
 		searchTimer = setTimeout(() => {
-			if (qInput.trim().length >= 2) navigate(searchHash(qInput), route.view === 'search');
+			const term = qInput.trim();
+			if (term.length >= 2) navigate(searchHash(qInput), route.view === 'search');
+			else if (route.view === 'search') {
+				// cleared or too short for search: no stale results behind an empty box
+				sGen++;
+				hits = [];
+				hitsTotal = 0;
+				hitsStatus = 'idle';
+				hitsQ = '';
+				navigate(dayHash(lastDay), true);
+			}
 		}, 450);
 	}
 	function onSearchSubmit() {
 		clearTimeout(searchTimer);
 		if (qInput.trim().length >= 2) navigate(searchHash(qInput), route.view === 'search');
+		else if (route.view === 'search') leaveSearch();
 	}
 
 	$effect(() => {
@@ -204,6 +223,7 @@
 	function openResult() {
 		cameFromSearch = true;
 		searchScroll = window.scrollY;
+		mode = 'phrases';
 	}
 
 	// ---- day
@@ -224,6 +244,17 @@
 		document.title = (route.view === 'search' ? `Поиск · ` : `${fmtDay(route.day)} · `) + 'Дневник речи';
 	});
 
+	function onTabKey(e: KeyboardEvent) {
+		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+		const order = ['phrases', 'insights'] as const;
+		const idx = order.indexOf(mode);
+		const next = order[(idx + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+		e.preventDefault();
+		e.stopPropagation();
+		mode = next;
+		tabBtns[next]?.focus();
+	}
+
 	function onKey(e: KeyboardEvent) {
 		if (e.ctrlKey || e.metaKey || e.altKey) return;
 		const el = e.target as HTMLElement | null;
@@ -237,7 +268,12 @@
 		if (e.key === '/' || (e.code === 'Slash' && !e.shiftKey)) {
 			e.preventDefault();
 			searchBox?.focus();
-		} else if (e.code === 'KeyT') {
+			return;
+		}
+		// controls own their arrow keys: a focused tab or button must not
+		// change the day behind the user's back
+		if (el && el.closest('button, a, [role="tab"], summary, [role="dialog"]')) return;
+		if (e.code === 'KeyT') {
 			goDay(today);
 		} else if (route.view === 'day' && e.key === 'ArrowLeft') {
 			goDay(addDays(route.day, -1));
@@ -272,6 +308,13 @@
 </script>
 
 <div class="min-h-dvh bg-[#070a0e] text-[#f2ecdd] antialiased">
+	<nav
+		aria-label="Быстрый переход"
+		class="sr-only focus-within:not-sr-only focus-within:fixed focus-within:left-2 focus-within:top-2 focus-within:z-50 focus-within:flex focus-within:gap-2 focus-within:rounded focus-within:border focus-within:border-[#26313a] focus-within:bg-[#0b0f13] focus-within:p-1.5"
+	>
+		<button onclick={() => document.getElementById('feed-col')?.focus()} class="rounded px-3 py-2 text-[12px] text-[#f2ecdd] hover:bg-[#131a20]">к фразам</button>
+		<button onclick={() => document.getElementById('insights-col')?.focus()} class="rounded px-3 py-2 text-[12px] text-[#f2ecdd] hover:bg-[#131a20]">к итогам</button>
+	</nav>
 	<header class="sticky top-0 z-30 border-b border-[#26313a] bg-[#070a0e]/95 backdrop-blur-sm">
 		<div class="mx-auto max-w-6xl px-4 sm:px-6">
 			<div class="flex h-11 items-center gap-1 sm:h-14 sm:gap-4">
@@ -287,6 +330,12 @@
 
 	{#if err && !st}
 		<div class="border-b border-[#e2674c]/30 bg-[#e2674c]/5 px-4 py-2 text-[12px] text-[#e08a78] sm:px-6">{err}</div>
+	{/if}
+	{#if markErr}
+		<div role="alert" class="flex items-center gap-3 border-b border-[#e2674c]/30 bg-[#e2674c]/10 px-4 py-2 text-[12px] text-[#e08a78] sm:px-6">
+			<span class="min-w-0 flex-1">{markErr}</span>
+			<button onclick={() => (markErr = '')} aria-label="Скрыть сообщение" class="shrink-0 px-2 text-[#f2ecdd] max-sm:min-h-10">×</button>
+		</div>
 	{/if}
 
 	<div class="mx-auto max-w-6xl px-4 sm:px-6">
@@ -310,13 +359,15 @@
 				</div>
 			</div>
 
-			<div class="mt-3 flex gap-5 border-b border-[#26313a] text-[13px] lg:hidden" role="tablist" aria-label="Что показать">
+			<div class="mt-3 flex gap-5 border-b border-[#26313a] text-[13px] lg:hidden" role="tablist" aria-label="Что показать" onkeydown={onTabKey}>
 				{#each [['phrases', 'Фразы'], ['insights', 'Итоги']] as [key, label] (key)}
 					<button
+						bind:this={tabBtns[key]}
 						role="tab"
 						aria-selected={mode === key}
+						tabindex={mode === key ? 0 : -1}
 						onclick={() => (mode = key as 'phrases' | 'insights')}
-						class="-mb-px min-h-10 border-b-2 px-0.5 transition {mode === key ? 'border-[#e2674c] text-[#f2ecdd]' : 'border-transparent text-[#a49e8e] hover:text-[#f2ecdd]'}"
+						class="-mb-px min-h-10 min-w-10 border-b-2 px-1 text-center transition {mode === key ? 'border-[#e2674c] text-[#f2ecdd]' : 'border-transparent text-[#a49e8e] hover:text-[#f2ecdd]'}"
 					>
 						{label}
 					</button>
@@ -324,11 +375,11 @@
 			</div>
 
 			<main class="grid gap-8 pb-10 pt-1 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:pt-3">
-				<div class="min-w-0 {mode === 'insights' ? 'max-lg:hidden' : ''}">
+				<div id="feed-col" tabindex="-1" class="min-w-0 outline-none {mode === 'insights' ? 'max-lg:hidden' : ''}">
 					{#if route.q}
-						<div class="flex items-baseline gap-3 border-b border-[#26313a] py-2 text-[12px] text-[#bcb6a6]">
+						<div class="sticky top-11 z-20 -mx-4 flex items-center gap-3 border-b border-[#26313a] bg-[#070a0e]/95 px-4 py-1.5 text-[12px] text-[#bcb6a6] backdrop-blur-sm sm:top-14 sm:-mx-0 sm:px-0 sm:py-2">
 							<span class="min-w-0 truncate">Из поиска «{route.q}»</span>
-							<button onclick={backToResults} class="ml-auto shrink-0 text-[#e2674c] underline underline-offset-4 max-sm:min-h-8">назад к результатам</button>
+							<button onclick={backToResults} class="ml-auto shrink-0 text-[#e2674c] underline underline-offset-4 max-sm:min-h-10 max-sm:px-1">назад к результатам</button>
 						</div>
 					{/if}
 					{#key route.day}
@@ -348,7 +399,7 @@
 						/>
 					{/key}
 				</div>
-				<aside class="min-w-0 {mode === 'phrases' ? 'max-lg:hidden' : ''} lg:sticky lg:top-[72px] lg:max-h-[calc(100dvh-88px)] lg:self-start lg:overflow-y-auto lg:pr-1">
+				<aside id="insights-col" tabindex="-1" class="min-w-0 outline-none {mode === 'phrases' ? 'max-lg:hidden' : ''} lg:sticky lg:top-[72px] lg:max-h-[calc(100dvh-88px)] lg:self-start lg:overflow-y-auto lg:pr-1">
 					<InsightsPanel day={route.day} />
 				</aside>
 			</main>

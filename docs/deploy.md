@@ -71,15 +71,18 @@ python pipeline.py --all
 
 1. Clone the repository.
 2. Copy `config.local.json`, plus `audio/`, `transcripts/`, `models/`,
-   `state.json`, `voice_profile.npy`.
+   `state.json`, `diary.db`, `voice_profile.npy`, `voice_pos.npy`,
+   `voice_neg.npy`. The `cache/` folder is derived and can be skipped; the
+   old `insights/` folder is imported once into `diary.db` and can be skipped.
 3. `pip install -r requirements.txt`, `npm ci && npm run build`.
 4. Reconnect Syncthing (device IDs change) and fix `phone_id`.
 
 ## What must never be committed
 
-`pc/audio`, `pc/transcripts`, `pc/models`, `pc/state.json`,
-`pc/voice_profile.npy`, `pc/config.local.json`, `pc/*.log`, `pc/venv`,
-`pc/ui/node_modules`, `pc/ui/build` — all of it is in `.gitignore`.
+`pc/audio`, `pc/transcripts`, `pc/models`, `pc/state.json`, `pc/diary.db*`,
+`pc/*.npy` (voice profile, positives, negatives), `pc/config.local.json`,
+`pc/*.log`, `pc/venv`, `pc/ui/node_modules`, `pc/ui/build` — all of it is in
+`.gitignore`.
 
 Verify before pushing:
 

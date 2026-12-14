@@ -104,8 +104,23 @@
 		}
 		return ins?.data ?? null;
 	});
-	const viewingOld = $derived(viewId != null && versions.some((v) => v.id === viewId));
+	const latestId = $derived(versions[0]?.id ?? null);
+	const selectedVersion = $derived(viewId != null ? versions.find((v) => v.id === viewId) ?? null : null);
+	const viewingOld = $derived(viewId != null && viewId !== latestId && versions.some((v) => v.id === viewId));
+	const meta = $derived(
+		selectedVersion
+			? { at: selectedVersion.at, model: selectedVersion.model }
+			: { at: ins?.at ?? null, model: ins?.model ?? null }
+	);
 	const running = $derived(ins?.status === 'running');
+
+	function pickVersion(id: number) {
+		// selecting the newest version is the same as "latest": no viewId needed
+		viewId = id === latestId ? null : id;
+	}
+	function isPicked(id: number) {
+		return viewId === null ? id === latestId : viewId === id;
+	}
 
 	function extras(): [string, string[]][] {
 		const d = data;
@@ -129,7 +144,7 @@
 				<button
 					onclick={() => build(true, true)}
 					disabled={running}
-					class="rounded border border-[#26313a] px-2 py-1 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+					class="rounded border border-[#26313a] px-2 py-1 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-10"
 					title="Пересобрать день с начала, без опоры на прошлую версию"
 				>
 					с нуля
@@ -137,7 +152,7 @@
 				<button
 					onclick={() => build(true, false)}
 					disabled={running}
-					class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+					class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-10"
 					title="Дополнить прошлую сводку новыми фразами, не перечитывая день заново"
 				>
 					пересобрать
@@ -151,19 +166,20 @@
 			<span>версии</span>
 			{#each versions as v (v.id)}
 				<button
-					onclick={() => (viewId = v.id)}
+					onclick={() => pickVersion(v.id)}
 					title={v.kind === 'full' ? 'полная сборка' : 'дополнение'}
-					class="tabular-nums transition {viewId === v.id ? 'text-[#e2674c]' : 'hover:text-[#f2ecdd]'}"
+					aria-pressed={isPicked(v.id)}
+					class="tabular-nums transition max-sm:inline-flex max-sm:min-h-10 max-sm:items-center max-sm:px-1 {isPicked(v.id) ? 'text-[#e2674c]' : 'hover:text-[#f2ecdd]'}"
 				>
 					{hhmmss(v.at)}{v.kind === 'full' ? '*' : ''}
 				</button>
 			{/each}
 			{#if viewingOld}
-				<button onclick={() => (viewId = null)} class="ml-auto text-[#bcb6a6] transition hover:text-[#f2ecdd]">
+				<button onclick={() => (viewId = null)} class="ml-auto text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10 max-sm:px-1">
 					к последней
 				</button>
 			{:else if versions.some((v) => v.kind === 'full')}
-				<span class="ml-auto text-[#6f7768]">* — с нуля</span>
+				<span class="ml-auto text-[#8a8576]">* — с нуля</span>
 			{/if}
 		</div>
 	{/if}
@@ -175,7 +191,7 @@
 			<p class="text-[12px] text-[#e0a08a]">{insError(ins)}</p>
 			<button
 				onclick={() => build(true, false)}
-				class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] max-sm:min-h-9"
+				class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] max-sm:min-h-10"
 			>
 				повторить
 			</button>
@@ -225,18 +241,18 @@
 
 			{#if data.tasks?.length}
 				<div class="mt-5 border-t border-[#26313a] pt-3">
-					<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">задачи</div>
+					<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">задачи</div>
 					<ul class="mt-2 space-y-1.5">
 						{#each data.tasks as it (it)}
 							<li>
-								<label class="flex cursor-pointer items-start gap-2.5 text-[13px] leading-snug">
+								<label class="flex min-h-10 cursor-pointer items-start gap-2.5 py-1.5 text-[13px] leading-snug sm:min-h-0 sm:py-0">
 									<input
 										type="checkbox"
 										checked={!!tasksDone[it]}
 										onchange={() => toggleTask(it)}
-										class="mt-0.5 size-3.5 shrink-0 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95]"
+										class="mt-0.5 size-4 shrink-0 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a9bb95]"
 									/>
-									<span class={tasksDone[it] ? 'text-[#6f7768] line-through' : 'text-[#f2ecdd]'}>{it}</span>
+									<span class={tasksDone[it] ? 'text-[#8a8576] line-through' : 'text-[#f2ecdd]'}>{it}</span>
 								</label>
 							</li>
 						{/each}
@@ -247,7 +263,7 @@
 			{#each [['обещания', data.promises ?? []], ['решения', data.decisions ?? []], ['идеи', data.ideas ?? []]] as g (g[0])}
 				{#if g[1].length}
 					<div class="mt-5 border-t border-[#26313a] pt-3">
-						<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">{g[0]}</div>
+						<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{g[0]}</div>
 						<ul class="mt-1.5 space-y-1">
 							{#each g[1] as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
 						</ul>
@@ -257,7 +273,7 @@
 
 			{#if data.curious?.length}
 				<div class="mt-5 border-t border-[#26313a] pt-3">
-					<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">необычное</div>
+					<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">необычное</div>
 					<ul class="mt-1.5 space-y-1">
 						{#each data.curious as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
 					</ul>
@@ -266,13 +282,13 @@
 
 			{#if extras().length}
 				<details class="mt-5 border-t border-[#26313a] pt-3 text-[12px]">
-					<summary class="cursor-pointer select-none text-[11px] text-[#a49e8e] hover:text-[#bcb6a6]">
+					<summary class="cursor-pointer select-none text-[11px] text-[#a49e8e] hover:text-[#bcb6a6] max-sm:py-2.5">
 						люди, места, деньги и прочее
 					</summary>
 					<div class="mt-3 space-y-4">
 						{#each extras() as g (g[0])}
 							<div>
-								<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">{g[0]}</div>
+								<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{g[0]}</div>
 								<ul class="mt-1 space-y-1">
 									{#each g[1] as it (it)}<li class="leading-snug text-[#e7dfcf]">{it}</li>{/each}
 								</ul>
@@ -282,16 +298,16 @@
 				</details>
 			{/if}
 
-			<div class="mt-5 flex items-baseline gap-3 border-t border-[#26313a] pt-3 text-[11px] text-[#6f7768]">
-				<span>собрано {ins?.at ? hhmmss(ins.at) : ''}</span>
-				<span class="truncate">{ins?.model ?? ''}</span>
+			<div class="mt-5 flex items-baseline gap-3 border-t border-[#26313a] pt-3 text-[11px] text-[#8a8576]">
+				<span>собрано {meta.at ? hhmmss(meta.at) : ''}</span>
+				<span class="truncate">{meta.model ?? ''}</span>
 			</div>
 		</div>
 	{/if}
 
 	{#if loaded}
 		<details class="mt-3 text-[11px] text-[#a49e8e]">
-			<summary class="cursor-pointer select-none hover:text-[#bcb6a6]">что собрано</summary>
+			<summary class="cursor-pointer select-none hover:text-[#bcb6a6] max-sm:py-2.5">что собрано</summary>
 			{#if builds.length === 0}
 				<p class="mt-2">Сборок ещё не было.</p>
 			{:else}

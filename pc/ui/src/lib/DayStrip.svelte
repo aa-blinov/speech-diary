@@ -17,7 +17,7 @@
 	{#if st && mat > 0}
 		<Popover bind:open panelClass="w-[min(320px,calc(100vw-2rem))]">
 			{#snippet trigger({ toggle })}
-				<button onclick={toggle} aria-expanded={open} class="underline decoration-[#3a464f] decoration-dotted underline-offset-4 transition hover:text-[#f2ecdd]">мат <span class="text-[#f2ecdd]">{mat}</span></button>
+				<button onclick={toggle} aria-expanded={open} class="underline decoration-[#3a464f] decoration-dotted underline-offset-4 transition hover:text-[#f2ecdd] max-sm:inline-flex max-sm:min-h-10 max-sm:items-center max-sm:px-1">мат <span class="text-[#f2ecdd]">{mat}</span></button>
 			{/snippet}
 			{#snippet children()}
 				<ul class="space-y-1 text-[12px]">

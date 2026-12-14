@@ -494,7 +494,7 @@ h1{font-size:15px;font-weight:500;margin:0}
 ul{list-style:none;margin:10px 0 0;padding:0}
 li{display:flex;padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.35}li>.t{margin-right:10px}
 li .t{color:var(--dim);font-size:12px;min-width:58px;font-variant-numeric:tabular-nums;padding-top:2px}
-a{color:var(--sage);font-size:12px;text-decoration:none;border-bottom:1px solid #a9bb9555}
+a{color:var(--sage);font-size:12px;text-decoration:none;border-bottom:1px solid #a9bb9555;display:inline-block;padding:11px 0}
 footer{margin-top:18px;font-size:11px;color:#6f7768}
 </style></head><body><div class="wrap">
 <header><h1>Дневник речи</h1><span class="date">@@DATE@@</span></header>
@@ -870,6 +870,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(401, "unauthorized")
             return
         q = urllib.parse.parse_qs(parts.query)
+        if (self._set_token_cookie and "token" in q
+                and not path.startswith("/api/") and not path.startswith("/audio/")):
+            # the cookie is set now; drop the secret from the address bar and history
+            rest = [(k, v) for k, vs in q.items() if k != "token" for v in vs]
+            qs = urllib.parse.urlencode(rest)
+            self.send_response(302)
+            self.send_header("Location", path + ("?" + qs if qs else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path == "/api/state":
             d = clean_date(q.get("date", [""])[0])
             if d == "":

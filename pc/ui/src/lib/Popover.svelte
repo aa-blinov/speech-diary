@@ -27,7 +27,13 @@
 		const key = (e: KeyboardEvent) => {
 			if (e.key === 'Escape') {
 				e.stopPropagation();
+				const inside = !!root && root.contains(document.activeElement);
 				open = false;
+				// the focused control inside the panel is about to disappear:
+				// hand focus back to the trigger instead of dropping it to <body>
+				if (inside) {
+					queueMicrotask(() => root?.querySelector<HTMLElement>('button,[tabindex]')?.focus());
+				}
 			}
 		};
 		window.addEventListener('pointerdown', down);

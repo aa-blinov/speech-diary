@@ -35,9 +35,9 @@
 		enterkeyhint="search"
 		autocomplete="off"
 		spellcheck="false"
-		placeholder="поиск по всем дням"
+		placeholder="поиск по дням"
 		aria-label="Поиск по всем дням"
-		class="h-9 w-full rounded-md border border-[#26313a] bg-transparent pl-8 pr-7 text-[13px] text-[#f2ecdd] placeholder:text-[#6f7768] focus:border-[#a9bb95] focus:outline-none"
+		class="h-10 w-full rounded-md border border-[#26313a] bg-transparent pl-8 pr-3 text-[13px] text-[#f2ecdd] placeholder:text-[#8a8576] focus:border-[#a9bb95] focus:outline-none sm:h-9 sm:pr-7"
 	/>
 	{#if !focused && !value}
 		<kbd class="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded border border-[#26313a] px-1.5 font-mono text-[10px] text-[#a49e8e] sm:block">/</kbd>

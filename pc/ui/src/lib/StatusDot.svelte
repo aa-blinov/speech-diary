@@ -9,7 +9,9 @@
 
 	const beat = $derived(st?.phone.beatAge ?? null);
 	const beatLive = $derived(beat != null && beat < (st?.phone.beatSrc === 'file' ? 90 : 32));
-	const live = $derived(beatLive || (st?.phone.lastAge != null && st.phone.lastAge < 420));
+	// "пишет" needs a fresh heartbeat; without any heartbeat only a chunk that
+	// arrived in the last 90 seconds counts, so a stale beat cannot look live
+	const live = $derived(beatLive || (beat == null && st?.phone.lastAge != null && st.phone.lastAge < 90));
 	const warn = $derived(!live && ((beat != null && beat < 900) || (st?.phone.lastAge != null && st.phone.lastAge < 1800)));
 	const label = $derived(err ? 'нет связи' : live ? 'пишет' : warn ? 'молчит' : 'не на связи');
 
@@ -34,7 +36,7 @@
 
 <Popover bind:open align="right" panelClass="w-[min(340px,calc(100vw-2rem))]">
 	{#snippet trigger({ toggle })}
-		<button onclick={toggle} aria-expanded={open} aria-label="Состояние записи: {label}" class="flex h-9 items-center gap-2 px-1.5 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd]">
+		<button onclick={toggle} aria-expanded={open} aria-label="Состояние записи: {label}" class="flex h-9 items-center gap-2 px-1.5 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10 max-sm:min-w-10 max-sm:justify-center max-sm:px-2">
 			<span class="size-2 rounded-full {err ? 'bg-[#5b5446] ring-1 ring-[#e2674c]' : live ? 'bg-[#e2674c]' : warn ? 'bg-[#d9a441]' : 'bg-[#5b5446]'}" class:animate-pulse={live && !err}></span>
 			<span class="hidden sm:inline">{label}</span>
 		</button>
@@ -49,7 +51,7 @@
 					<span class="tabular-nums text-[#bcb6a6]">· {ago(beat ?? st?.phone.lastAge ?? null)}</span>
 				{/if}
 			</span>
-			<button onclick={onrefresh} aria-label="Обновить" class="grid size-7 place-items-center text-[#bcb6a6] hover:text-[#f2ecdd]"><RefreshCw size={14} /></button>
+			<button onclick={onrefresh} aria-label="Обновить" class="grid size-7 place-items-center text-[#bcb6a6] hover:text-[#f2ecdd] max-sm:size-10"><RefreshCw size={14} /></button>
 		</div>
 		{#if err}<p class="mt-1 text-[12px] text-[#e08a78]">{err}</p>{/if}
 		<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-[#26313a] pt-2 text-[12px]">

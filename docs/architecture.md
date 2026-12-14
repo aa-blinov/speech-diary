@@ -60,7 +60,10 @@ times in the phone's zone and applies an offset for the client:
 - `pipeline.py` refreshes the phone offset itself through
   `adb shell date +%z` (stored in `phone_offset.txt`).
 
-The same phrase therefore shows local time on both devices.
+The same phrase therefore shows local time on both devices. The phone screen
+`/app` is rendered by the server in the phone's own timezone (its clock), while
+the full dashboard shifts times to the browser's timezone; on the phone both
+show the same hour.
 
 For enrollment the API receives `a`/`b` offsets inside the file, not shifted
 timestamps: otherwise a client in another timezone would cut the wrong fragment.

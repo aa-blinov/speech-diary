@@ -35,6 +35,7 @@
 		ongoday: (d: string) => void;
 	} = $props();
 
+	let rootEl: HTMLDivElement | undefined = $state();
 	let items = $state<Item[]>([]);
 	let start = $state(0);
 	let total = $state(0);
@@ -84,7 +85,7 @@
 
 	/** New phrases while the reader sits at the top: prepend, do not reload. */
 	async function prependNew() {
-		if (working || status !== 'ok' || start > 0) {
+		if (working || status !== 'ok' || start > 0 || !rootEl || rootEl.offsetParent === null) {
 			dismissedSig = liveSig;
 			return;
 		}
@@ -100,6 +101,8 @@
 				const atTop = (el?.scrollTop ?? 0) < 8;
 				items = [...fresh, ...items];
 				start = 0;
+				// the highlight is an index: rows pushed down must keep their mark
+				if (focusKey != null) focusKey += fresh.length;
 				await tick();
 				// keep the reader on the same phrase, unless they are at the very top
 				if (el && !atTop) el.scrollTop += el.scrollHeight - before;
@@ -136,7 +139,7 @@
 	}
 
 	async function loadDown() {
-		if (working || loadingMore || status !== 'ok' || end >= total) return;
+		if (working || loadingMore || status !== 'ok' || end >= total || !rootEl || rootEl.offsetParent === null) return;
 		loadingMore = true;
 		try {
 			const d = await fetchPage({ offset: String(end), limit: String(PAGE) });
@@ -151,7 +154,7 @@
 	}
 
 	async function loadUp() {
-		if (working || loadingMore || status !== 'ok' || start <= 0) return;
+		if (working || loadingMore || status !== 'ok' || start <= 0 || !rootEl || rootEl.offsetParent === null) return;
 		loadingMore = true;
 		const n = Math.min(PAGE, start);
 		try {
@@ -159,6 +162,8 @@
 			const el = document.scrollingElement;
 			const before = el ? el.scrollHeight : 0;
 			items = [...d.feed, ...items];
+			// k = start + index stays the same for old rows when older pages
+			// are prepended: start drops by exactly the number of new rows
 			start = start - d.feed.length;
 			await tick();
 			if (el) el.scrollTop += el.scrollHeight - before;
@@ -229,9 +234,9 @@
 	});
 </script>
 
-<div>
+<div bind:this={rootEl}>
 	<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#26313a] py-2.5">
-		<label class="flex cursor-pointer items-center gap-2 text-[12px] text-[#bcb6a6]">
+		<label class="flex cursor-pointer items-center gap-2 text-[12px] text-[#bcb6a6] max-sm:min-h-10">
 			<Switch.Root
 				bind:checked={onlyMe}
 				class="relative h-5 w-9 shrink-0 rounded-full border border-[#2a343d] bg-[#131a20] transition-colors data-[state=checked]:border-[#a9bb95]/60 data-[state=checked]:bg-[#a9bb95]/30"
@@ -240,16 +245,16 @@
 			</Switch.Root>
 			только мой голос
 		</label>
-		<label class="flex items-center gap-2 text-[12px] text-[#bcb6a6]">
+		<label class="flex items-center gap-2 text-[12px] text-[#bcb6a6] max-sm:min-h-10">
 			порог
-			<input type="range" min="0.2" max="0.9" step="0.05" bind:value={thr} class="h-1 w-24 cursor-pointer appearance-none rounded-full bg-[#242e36] accent-[#a9bb95]" />
+			<input type="range" min="0.2" max="0.9" step="0.01" bind:value={thr} class="h-10 w-28 cursor-pointer accent-[#a9bb95] sm:h-6 sm:w-24" aria-label="Порог похожести голоса" />
 			<span class="w-8 font-mono tabular-nums">{thr.toFixed(2)}</span>
 		</label>
 		{#if st?.threshold != null && Math.abs((st.threshold ?? 0) - thr) > 0.001}
 			<button
 				onclick={() => (thr = Number(st?.threshold ?? thr))}
 				title="Порог между самой тихой твоей фразой и самым громким чужим голосом"
-				class="rounded border border-[#26313a] px-1.5 py-0.5 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd]"
+				class="rounded border border-[#26313a] px-1.5 py-0.5 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] max-sm:min-h-10 max-sm:px-2.5"
 			>
 				совет {(st.threshold ?? 0).toFixed(2)}
 			</button>
@@ -259,7 +264,7 @@
 				<button
 					onclick={toggle}
 					aria-label="Как работает определение голоса"
-					class="flex items-center gap-1.5 text-[11px] sm:ml-auto {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'} transition hover:text-[#f2ecdd]"
+					class="flex items-center gap-1.5 text-[11px] sm:ml-auto max-sm:min-h-10 {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'} transition hover:text-[#f2ecdd]"
 				>
 					<span class="grid size-4 place-items-center rounded-full border border-current text-[9px] leading-none">i</span>
 					{#if st?.rating?.running}
@@ -302,7 +307,7 @@
 
 	{#if pendingNew}
 		<div class="sticky top-11 z-10 sm:top-14 flex justify-center py-1.5">
-			<button onclick={reload} class="border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10">новые фразы ↑</button>
+			<button onclick={reload} class="border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10 max-sm:min-h-10 max-sm:px-4">новые фразы ↑</button>
 		</div>
 	{/if}
 
@@ -353,7 +358,7 @@
 							aria-pressed={x.mark === 'me'}
 							aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
 							title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
-							class="shrink-0 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:min-h-9 max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#cfe0b8]' : 'border-transparent text-[#bcb6a6] hover:text-[#cfe0b8]'}"
+							class="shrink-0 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#cfe0b8]' : 'border-transparent text-[#bcb6a6] hover:text-[#cfe0b8]'}"
 						>
 							{busy === x.t0 ? '…' : x.mark === 'me' ? 'это я ✓' : 'это я'}
 						</button>
@@ -363,7 +368,7 @@
 							aria-pressed={x.mark === 'neg'}
 							aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
 							title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
-							class="shrink-0 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-9 max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/60 bg-[#e08a78]/15 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
+							class="shrink-0 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/60 bg-[#e08a78]/15 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
 						>
 							{busy === x.t0 ? '…' : x.mark === 'neg' ? 'не я ✓' : 'не я'}
 						</button>
@@ -377,7 +382,7 @@
 				{#if moreErr}Не загрузилось. <button onclick={loadDown} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
 			</div>
 		{:else if items.length}
-			<p class="py-3 text-center text-[11px] text-[#6f7768]">это весь день</p>
+			<p class="py-3 text-center text-[11px] text-[#8a8576]">это весь день</p>
 		{/if}
 	{/if}
 </div>

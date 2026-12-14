@@ -47,7 +47,7 @@
 			«{q}» · показано <span class="tabular-nums">{hits.length}</span> из <span class="tabular-nums">{total}</span>
 		</div>
 		{#each groups as g (g.date + g.rows[0].t)}
-			<h2 class="sticky top-11 z-10 sm:top-14 border-b border-[#1e272f] bg-[#070a0e] pb-1 pt-4 text-[12px] tabular-nums text-[#a49e8e]">{fmtDay(g.date)} <span class="text-[#6f7768]">· {g.date}</span></h2>
+			<h2 class="sticky top-11 z-10 sm:top-14 border-b border-[#1e272f] bg-[#070a0e] pb-1 pt-4 text-[12px] tabular-nums text-[#a49e8e]">{fmtDay(g.date)} <span class="text-[#8a8576]">· {g.date}</span></h2>
 			<ul class="divide-y divide-[#1e272f]">
 				{#each g.rows as h (h.date + h.t + h.text)}
 					<li>
@@ -70,7 +70,7 @@
 				{#if status === 'error'}Не загрузилось. <button onclick={onmore} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
 			</div>
 		{:else}
-			<p class="py-3 text-center text-[11px] text-[#6f7768]">это все совпадения</p>
+			<p class="py-3 text-center text-[11px] text-[#8a8576]">это все совпадения</p>
 		{/if}
 	{/if}
 </section>

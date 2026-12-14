@@ -268,6 +268,11 @@ reconstructed from it. Reset clears the profile and all marks.
   for remote access put it behind a VPN such as WireGuard or Tailscale, or a
   TLS reverse proxy. The Android app allows cleartext traffic only for this
   LAN address.
+- On the phone, chunks and `status.json` live in Android shared storage
+  (`/sdcard/rec`) so Syncthing can read them; another app with storage
+  permission could read them. The Termux script and the voice files stay in
+  Termux's private home. `status.json` contains only a timestamp and a chunk
+  name.
 - The repository contains code only — no recordings, transcripts or voice
   profiles. `config.local.json`, `diary.db` and every `*.npy` are ignored.
 
