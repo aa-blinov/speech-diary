@@ -43,7 +43,7 @@
 	let focusKey = $state<number | null>(null);
 	let dismissedSig = $state<string | null>(null);
 	let handledN = -1;
-	let working = false;
+	let working = $state(false);
 
 	const end = $derived(start + items.length);
 	const shown = $derived(
@@ -66,7 +66,7 @@
 	/** First page, or the page holding a time. */
 	async function init(around?: string) {
 		working = true;
-		status = 'loading';
+		if (!items.length) status = 'loading';
 		try {
 			const d = await fetchPage(around ? { around, limit: String(PAGE) } : { offset: '0', limit: String(PAGE) });
 			items = d.feed;
@@ -81,10 +81,42 @@
 		}
 	}
 
+	/** New phrases while the reader sits at the top: prepend, do not reload. */
+	async function prependNew() {
+		if (working || status !== 'ok' || start > 0) {
+			dismissedSig = liveSig;
+			return;
+		}
+		working = true;
+		try {
+			const d = await fetchPage({ offset: '0', limit: String(PAGE) });
+			const have = new Set(items.map((x) => x.t0 + '|' + x.text));
+			const fresh = d.feed.filter((x) => !have.has(x.t0 + '|' + x.text));
+			total = d.total;
+			if (fresh.length) {
+				const el = document.scrollingElement;
+				const before = el ? el.scrollHeight : 0;
+				const atTop = (el?.scrollTop ?? 0) < 8;
+				items = [...fresh, ...items];
+				start = 0;
+				await tick();
+				// keep the reader on the same phrase, unless they are at the very top
+				if (el && !atTop) el.scrollTop += el.scrollHeight - before;
+			}
+			dismissedSig = liveSig;
+			moreErr = false;
+		} catch {
+			/* keep what is shown; the pill stays for another try */
+		} finally {
+			working = false;
+		}
+	}
+
 	async function reload() {
 		dismissedSig = liveSig;
 		focusKey = null;
 		await init();
+		document.scrollingElement?.scrollTo({ top: 0 });
 	}
 
 	/** Refetch what is loaded, in place (e.g. when similarity scores were recomputed). */
@@ -188,9 +220,11 @@
 		});
 	});
 
-	// new phrases arrive while the reader sits at the top: show them without asking
+	// new phrases arrive while the reader sits at the top: prepend them silently
 	$effect(() => {
-		if (pendingNew && (document.scrollingElement?.scrollTop ?? 0) < 120 && !working) untrack(reload);
+		if (pendingNew && (document.scrollingElement?.scrollTop ?? 0) < 120) {
+			untrack(prependNew);
+		}
 	});
 </script>
 
