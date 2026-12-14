@@ -1,0 +1,12 @@
+{
+  "root": ".",
+  "audio": "./audio/rec",
+  "transcripts": "./transcripts",
+  "models": "./models",
+  "serial": "",
+  "adb": "adb",
+  "syncthing_config": "./syncthing/config.xml",
+  "phone_id": "",
+  "asr_model": "gigaam-v4-e2e-rnnt",
+  "asr_quant": "int8"
+}

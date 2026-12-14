@@ -1,0 +1,7 @@
+# Распознавание речи без облака: GigaAM через ONNX, VAD Silero
+onnx-asr==0.13.0
+onnxruntime==1.32.0
+numpy==2.5.5
+
+# Эмбеддинги голоса (CAM++) для отметки «это я»
+sherpa-onnx==2.0.4
