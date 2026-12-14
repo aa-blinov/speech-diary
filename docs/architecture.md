@@ -108,7 +108,7 @@ in a background process after each enrollment and exposes progress in the API
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/state?date=YYYY-MM-DD&tz=300` | day state: feed, hours, statuses |
+| GET | `/api/state?date=YYYY-MM-DD&tz=300` | day state: feed, hours, statuses, profanity counts |
 | POST | `/api/enroll` | `{file, a, b}` — add a fragment to the profile |
 | GET | `/audio/<file>.opus` | serve the original chunk |
 

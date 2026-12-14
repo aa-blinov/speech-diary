@@ -8,11 +8,12 @@ false positives.
 import re
 
 CLASSES = [
-    ("anatomy", "анатомия"),
-    ("sex", "ебать"),
-    ("interjection", "бля"),
-    ("insult", "оскорбления"),
-    ("scatology", "физиология"),
+    # key, label, what falls in it (shown as the legend)
+    ("anatomy", "анатомия", "хуй, хуйня, нахуй, похуй, пизда, пиздец, распиздяй"),
+    ("sex", "ебать", "ебать, ебал, заебал, ёбнутый, долбоёб"),
+    ("interjection", "бля", "бля, блядь, блять"),
+    ("insult", "оскорбления", "сука, сучка, мудак, гандон, ублюдок"),
+    ("scatology", "физиология", "говно, срать, жопа"),
 ]
 
 _PATTERNS = {
@@ -53,7 +54,7 @@ def tokens(text):
 
 def classify(word):
     """Class key of a single word, or None."""
-    for key, _label in CLASSES:
+    for key, _label, _examples in CLASSES:
         if _PATTERNS[key].search(word):
             return key
     return None
@@ -76,9 +77,11 @@ def count_many(texts):
         for k, n in count(t).items():
             totals[k] = totals.get(k, 0) + n
     classes = [
-        {"key": key, "label": label, "count": totals[key]}
-        for key, label in CLASSES
+        {"key": key, "label": label, "examples": examples, "count": totals[key]}
+        for key, label, examples in CLASSES
         if totals.get(key)
     ]
     classes.sort(key=lambda c: c["count"], reverse=True)
-    return {"total": sum(totals.values()), "classes": classes}
+    legend = [{"key": key, "label": label, "examples": examples}
+              for key, label, examples in CLASSES]
+    return {"total": sum(totals.values()), "classes": classes, "legend": legend}

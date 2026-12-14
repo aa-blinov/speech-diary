@@ -15,7 +15,11 @@
 		pipeline: { done: number; pending: number; lastRun: number | null; tail: string[] };
 		diskFreeGB: number | null;
 		rating?: { running: boolean; done: number; total: number; at: number } | null;
-		profanity?: { total: number; classes: { key: string; label: string; count: number }[] } | null;
+		profanity?: {
+			total: number;
+			classes: { key: string; label: string; examples: string; count: number }[];
+			legend: { key: string; label: string; examples: string }[];
+		} | null;
 	};
 
 	let st = $state<State | null>(null);
@@ -288,12 +292,23 @@
 					</div>
 					<ul class="mt-2 space-y-1 text-[12px]">
 						{#each st.profanity.classes as c (c.key)}
-							<li class="flex items-baseline justify-between gap-3">
+							<li class="flex items-baseline justify-between gap-3" title="{c.label}: {c.examples}">
 								<span class="text-[#bcb6a6]">{c.label}</span>
 								<span class="font-mono tabular-nums text-[#f2ecdd]">{c.count}</span>
 							</li>
 						{/each}
 					</ul>
+					<details class="mt-2 text-[11px] text-[#a49e8e]">
+						<summary class="cursor-pointer select-none hover:text-[#bcb6a6]">что считается</summary>
+						<ul class="mt-2 space-y-1.5">
+							{#each st.profanity.legend as c (c.key)}
+								<li class="leading-snug">
+									<span class="text-[#bcb6a6]">{c.label}</span>
+									<span> — {c.examples}</span>
+								</li>
+							{/each}
+						</ul>
+					</details>
 				</div>
 			{/if}
 

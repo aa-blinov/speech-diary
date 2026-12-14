@@ -38,8 +38,18 @@ a dense feed with the time in the left gutter, the latest phrase large at the
 top, the voice score in the right margin.
 
 The side column also counts profanity for the day and groups it by class:
-anatomy, the verb, interjections, insults, scatology. Matching is word-level
-with letter guards, so "хлеб", "сразу" and "сукно" are not miscounted, and
+
+| Class | What lands there |
+| --- | --- |
+| анатомия | хуй, хуйня, нахуй, похуй, пизда, пиздец, распиздяй |
+| ебать | ебать, ебал, заебал, ёбнутый, долбоёб |
+| бля | бля, блядь, блять |
+| оскорбления | сука, сучка, мудак, гандон, ублюдок |
+| физиология | говно, срать, жопа |
+
+On the page the same legend is behind "что считается" under the counter, and
+each row carries it as a tooltip. Matching is word-level with letter guards, so
+"хлеб", "сразу" and "сукно" are not miscounted, and
 `pc/tests/test_profanity.py` pins those cases.
 
 ## How it works
