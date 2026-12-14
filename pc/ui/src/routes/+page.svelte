@@ -107,10 +107,18 @@
 			const r = await fetch('/api/state?' + p);
 			if (!r.ok) throw new Error(String(r.status));
 			const next: State = await r.json();
+			const prevToday = today;
+			// the diary day follows the phone clock: when the phone crosses
+			// midnight before the computer, new phrases land in the next date
+			const serverToday = next.today || (next.dates?.length ? next.dates[next.dates.length - 1] : '');
+			today = serverToday || localToday();
 			const was = st?.rating?.running;
 			st = next;
 			err = '';
 			if (was && !next.rating?.running) feed?.refresh();
+			if (today !== prevToday && route.view === 'day' && route.day === prevToday && !route.q && !route.t) {
+				navigate(dayHash(today), true);
+			}
 		} catch {
 			err = 'нет связи с сервером';
 		}
@@ -288,7 +296,6 @@
 	onMount(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		const poll = async () => {
-			today = localToday();
 			nowHour = new Date().getHours();
 			await load();
 			timer = setTimeout(poll, document.hidden ? 30000 : 5000);

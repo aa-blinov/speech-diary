@@ -98,7 +98,7 @@ def file_start(name):
 
 
 def acquire_lock():
-    """Atomic lock file: O_EXCL, with one stale-takeover retry."""
+    """Atomic lock file: O_EXCL, with stale-takeover for dead owners."""
     for _ in range(2):
         try:
             fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -107,8 +107,21 @@ def acquire_lock():
             return True
         except FileExistsError:
             try:
-                if time.time() - os.path.getmtime(LOCK) < 7200:
-                    return False
+                with open(LOCK, encoding="utf-8") as f:
+                    owner = int((f.read().strip() or "0"))
+            except Exception:
+                owner = 0
+            try:
+                age = time.time() - os.path.getmtime(LOCK)
+            except OSError:
+                return False
+            # a lock left by a crashed/rebooted process must not block the
+            # watcher for hours: the owner PID tells us at once
+            if owner and config.pid_alive(owner):
+                return False
+            if not owner and age < 7200:
+                return False
+            try:
                 os.remove(LOCK)
             except OSError:
                 return False
@@ -262,12 +275,23 @@ def watch_takeover():
         return True
     except FileExistsError:
         try:
-            if time.time() - os.path.getmtime(WATCH_LOCK) > 180:
-                os.remove(WATCH_LOCK)
-                return watch_takeover()
+            with open(WATCH_LOCK, encoding="utf-8") as f:
+                owner = int((f.read().strip() or "0"))
+        except Exception:
+            owner = 0
+        try:
+            age = time.time() - os.path.getmtime(WATCH_LOCK)
         except OSError:
-            pass
-        return False
+            age = 1e9
+        if owner and config.pid_alive(owner) and age <= 180:
+            return False
+        if not owner and age <= 180:
+            return False
+        try:
+            os.remove(WATCH_LOCK)
+            return watch_takeover()
+        except OSError:
+            return False
     except OSError:
         return True
 

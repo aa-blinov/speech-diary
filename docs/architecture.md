@@ -65,6 +65,13 @@ The same phrase therefore shows local time on both devices. The phone screen
 the full dashboard shifts times to the browser's timezone; on the phone both
 show the same hour.
 
+The diary day follows the phone's clock: `/api/state.today` is the date in the
+phone's timezone and the dashboard uses it as its "today". When the phone
+crosses midnight before the computer, a reader who was on the old "today" is
+moved to the new day automatically (and the next-day arrow and calendar allow
+it), so the live feed keeps updating instead of looking stuck on yesterday. A
+time deep link or a search filter is never moved.
+
 For enrollment the API receives `a`/`b` offsets inside the file, not shifted
 timestamps: otherwise a client in another timezone would cut the wrong fragment.
 

@@ -291,6 +291,15 @@ def phone_offset():
         return 360
 
 
+def phone_today():
+    """The current date on the phone: the diary day is decided by its clock."""
+    try:
+        return (dt.datetime.now(dt.timezone.utc)
+                + dt.timedelta(minutes=phone_offset())).strftime("%Y-%m-%d")
+    except Exception:
+        return dt.date.today().isoformat()
+
+
 RERATE_STALE_SEC = 180
 _rerate_resume = {"at": 0.0}
 
@@ -334,11 +343,19 @@ def start_rerate():
     lock = config.ROOT / "rerate.lock"
     try:
         if lock.exists():
+            try:
+                owner = int((lock.read_text(encoding="utf-8").strip() or "0"))
+            except Exception:
+                owner = 0
             age = time.time() - lock.stat().st_mtime
-            if age < RERATE_STALE_SEC:
+            alive = bool(owner and config.pid_alive(owner))
+            if alive and age < RERATE_STALE_SEC:
                 again.touch()
                 return
-            # the heartbeat is stale: the previous worker died, take over
+            if not owner and age < RERATE_STALE_SEC:
+                again.touch()
+                return
+            # dead owner or stale heartbeat: take over
             lock.unlink()
     except OSError:
         pass
@@ -487,6 +504,7 @@ def build_state(date, tz=None, with_feed=True):
             start_rerate()
     return {
         "date": date,
+        "today": phone_today(),
         "dates": dates_available(),
         "hours": hours,
         "totalSec": sum(hours),

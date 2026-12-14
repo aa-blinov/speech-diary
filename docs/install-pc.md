@@ -125,6 +125,15 @@ pruned automatically.
 
 Dashboard at logon: the same, with `windows/start-dashboard.vbs`.
 
+After a reboot everything returns once the Windows user logs in: the Startup
+folder launches `dashboard.vbs`, `watcher.vbs` and `syncthing.vbs`; the two
+scheduled tasks run in the interactive session as well. At the lock screen
+nothing runs on the PC, but the phone keeps recording and Syncthing delivers
+the queued chunks afterwards, so no speech is lost. Lock files carry the
+owner's PID: a lock left behind by a crashed or rebooted process is reclaimed
+at once by the next watcher, pipeline, insights or rerate start instead of
+blocking updates for hours.
+
 ### Linux / macOS
 
 A systemd unit running `pipeline.py --watch` with `Restart=always`, plus one for

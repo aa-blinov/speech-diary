@@ -604,12 +604,22 @@ def acquire_lock():
         return True
     except FileExistsError:
         try:
-            if time.time() - os.path.getmtime(LOCK) > 7200:
-                os.remove(LOCK)
-                return acquire_lock()
+            owner = int((LOCK.read_text(encoding="utf-8").strip() or "0"))
+        except Exception:
+            owner = 0
+        try:
+            age = time.time() - os.path.getmtime(LOCK)
         except OSError:
-            pass
-        return False
+            age = 1e9
+        if owner and config.pid_alive(owner):
+            return False
+        if not owner and age < 7200:
+            return False
+        try:
+            os.remove(LOCK)
+            return acquire_lock()
+        except OSError:
+            return False
     except OSError:
         return True
 

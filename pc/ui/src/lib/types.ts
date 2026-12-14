@@ -3,7 +3,7 @@ export type Item = {
 	a: number | null; b: number | null; mark?: 'me' | 'neg' | null;
 };
 export type State = {
-	date: string; dates: string[]; hours: number[]; totalSec: number; segments: number;
+	date: string; today?: string; dates: string[]; hours: number[]; totalSec: number; segments: number;
 	feed: Item[]; profile: boolean;
 	last: { t: string; text: string } | null;
 	phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null; chunkLen: number };

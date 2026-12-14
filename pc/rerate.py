@@ -207,10 +207,20 @@ def acquire_self_lock():
             return True
         except FileExistsError:
             try:
-                # the lock is refreshed on every progress tick; if it is old,
-                # the previous worker died without cleaning up
-                if time.time() - os.path.getmtime(LOCK) < 180:
-                    return False
+                owner = int((LOCK.read_text(encoding="utf-8").strip() or "0"))
+            except Exception:
+                owner = 0
+            try:
+                age = time.time() - LOCK.stat().st_mtime
+            except OSError:
+                return False
+            # dead owner (crash, reboot) is detected at once; a live one is
+            # also expected to refresh the heartbeat on every progress tick
+            if owner and config.pid_alive(owner) and age < 180:
+                return False
+            if not owner and age < 180:
+                return False
+            try:
                 os.remove(LOCK)
             except OSError:
                 return False
