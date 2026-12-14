@@ -12,7 +12,7 @@ speech-diary/            ← git: code
     venv/                ← python environment, not in git
     ui/build/            ← built dashboard, not in git
 
-D:\asr\                  ← data, outside the repository
+D:\speech-data\                  ← data, outside the repository
   audio/rec/             ← chunks from the phone (Syncthing)
   transcripts/           ← YYYY-MM-DD.jsonl
   models/                ← campplus.onnx
@@ -29,15 +29,15 @@ then `config.local.json` is unnecessary, the defaults match.
 
 ```json
 {
-  "root": "D:\\asr",
-  "audio": "D:\\asr\\audio\\rec",
-  "transcripts": "D:\\asr\\transcripts",
-  "models": "D:\\asr\\models",
-  "state": "D:\\asr\\state.json",
-  "profile": "D:\\asr\\voice_profile.npy",
-  "phone_offset": "D:\\asr\\phone_offset.txt",
-  "pipeline_log": "D:\\asr\\pipeline.log",
-  "ui_build": "D:\\asr\\ui\\build",
+  "root": "D:\\speech-data",
+  "audio": "D:\\speech-data\\audio\\rec",
+  "transcripts": "D:\\speech-data\\transcripts",
+  "models": "D:\\speech-data\\models",
+  "state": "D:\\speech-data\\state.json",
+  "profile": "D:\\speech-data\\voice_profile.npy",
+  "phone_offset": "D:\\speech-data\\phone_offset.txt",
+  "pipeline_log": "D:\\speech-data\\pipeline.log",
+  "ui_build": "D:\\speech-data\\ui\\build",
   "serial": "SERIAL",
   "adb": "C:\\Android\\platform-tools\\adb.exe",
   "syncthing_config": "D:\\syncthing\\config\\config.xml",
