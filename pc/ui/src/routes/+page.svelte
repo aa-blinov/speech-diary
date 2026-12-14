@@ -35,6 +35,7 @@
 	let lastDay = $state(localToday());
 	let jumpReq = $state<Jump | null>(null);
 	let seq = 0;
+	let firstLoad = true;
 	let cameFromSearch = false;
 	let searchScroll = 0;
 
@@ -60,6 +61,7 @@
 	const viewDay = $derived(route.view === 'day' ? route.day : lastDay);
 	const stDay = $derived(st && st.date === viewDay ? st : null);
 	const liveSig = $derived(stDay?.last ? stDay.last.t + '|' + stDay.last.text : null);
+	const pastDay = $derived(route.view === 'day' && route.day < today);
 
 	function syncRoute() {
 		const { route: r, redirect } = parseHash(location.hash);
@@ -116,11 +118,17 @@
 			st = next;
 			err = '';
 			if (was && !next.rating?.running) feed?.refresh();
-			if (today !== prevToday && route.view === 'day' && route.day === prevToday && !route.q && !route.t) {
+			const liveView = route.view === 'day' && !route.q && !route.t;
+			if (liveView && today !== prevToday && route.day === prevToday) {
+				// phone crossed midnight while this tab followed the live day
+				navigate(dayHash(today), true);
+			} else if (firstLoad && liveView && route.day === addDays(today, -1)) {
+				// a bookmark or restored tab from yesterday opens on the live day
 				navigate(dayHash(today), true);
 			}
+			firstLoad = false;
 		} catch {
-			err = 'нет связи с сервером';
+			err = 'нет связи с сервером; показан последний загруженный день';
 		}
 	}
 
@@ -376,6 +384,18 @@
 					<Ruler hours={stDay?.hours ?? Array(24).fill(0)} nowHour={route.day === today ? nowHour : null} onpick={jumpHour} />
 				</div>
 			</div>
+
+			{#if pastDay}
+				<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-[#d9a441]/35 bg-[#d9a441]/[0.07] px-3 py-2 text-[12px] text-[#e7dfcf]">
+					<span>Открыт прошлый день: {fmtDay(route.day)}. Сегодня {fmtDay(today)}.</span>
+					<button
+						onclick={() => goDay(today)}
+						class="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[#d9a441]/50 px-2.5 text-[12px] text-[#f0d9a8] transition hover:bg-[#d9a441]/15 max-sm:min-h-10"
+					>
+						Открыть сегодня
+					</button>
+				</div>
+			{/if}
 
 			<div class="mt-3 flex gap-5 border-b border-[#26313a] text-[13px] lg:hidden" role="tablist" aria-label="Что показать" onkeydown={onTabKey}>
 				{#each [['phrases', 'Фразы'], ['insights', 'Итоги']] as [key, label] (key)}

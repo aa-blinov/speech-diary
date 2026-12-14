@@ -70,7 +70,11 @@ phone's timezone and the dashboard uses it as its "today". When the phone
 crosses midnight before the computer, a reader who was on the old "today" is
 moved to the new day automatically (and the next-day arrow and calendar allow
 it), so the live feed keeps updating instead of looking stuck on yesterday. A
-time deep link or a search filter is never moved.
+fresh page opened on yesterday's hash (an old bookmark or a restored tab) is
+also moved to today; any older day stays open and shows a notice with an
+"Открыть сегодня" button. A time deep link or a search filter is never moved.
+`index.html` is served with `Cache-Control: no-cache` and hashed `_app` assets
+with `immutable`, so a deploy never leaves a browser on an old bundle.
 
 For enrollment the API receives `a`/`b` offsets inside the file, not shifted
 timestamps: otherwise a client in another timezone would cut the wrong fragment.

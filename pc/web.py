@@ -1104,7 +1104,12 @@ class Handler(BaseHTTPRequestHandler):
         with open(p, "rb") as f:
             data = f.read()
         ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
-        self._send_bytes(data, ctype)
+        # hashed bundle files can be cached forever; index.html must always be
+        # revalidated so a browser does not keep running yesterday's app after
+        # a deploy (stale index + stale hashed JS was one way to miss updates)
+        immutable = "_app/immutable/" in p.replace("\\", "/")
+        cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
+        self._send_bytes(data, ctype, cache=cache)
 
 def main():
     ap = argparse.ArgumentParser()
