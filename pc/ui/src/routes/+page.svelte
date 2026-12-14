@@ -58,6 +58,8 @@
 	let histItems = $state<Item[]>([]);
 	let histTotal = $state(0);
 	let histOffset = $state(0);
+	let histLoading = $state(false);
+	let hitsTotal = $state(0);
 	const HIST_PAGE = 200;
 
 	const baseFeed = $derived((st?.feed ?? []).filter((x) => /[\p{L}\p{N}]/u.test(x.text)));
@@ -198,14 +200,34 @@
 		const term = q.trim();
 		if (term.length < 2) {
 			hits = [];
+			hitsTotal = 0;
 			return;
 		}
 		searching = true;
 		try {
-			const r = await fetch('/api/search?q=' + encodeURIComponent(term));
-			hits = (await r.json()).hits ?? [];
+			const r = await fetch('/api/search?q=' + encodeURIComponent(term) + '&offset=0&limit=50');
+			const d = await r.json();
+			hits = d.hits ?? [];
+			hitsTotal = d.total ?? hits.length;
 		} catch {
 			hits = [];
+			hitsTotal = 0;
+		} finally {
+			searching = false;
+		}
+	}
+
+	async function loadMoreHits() {
+		if (searching || hits.length >= hitsTotal) return;
+		searching = true;
+		try {
+			const term = q.trim();
+			const r = await fetch(`/api/search?q=${encodeURIComponent(term)}&offset=${hits.length}&limit=50`);
+			const d = await r.json();
+			hits = [...hits, ...(d.hits ?? [])];
+			hitsTotal = d.total ?? hitsTotal;
+		} catch {
+			/* keep what we have */
 		} finally {
 			searching = false;
 		}
@@ -218,7 +240,10 @@
 	}
 
 	async function loadHistory(reset = false) {
+		if (histLoading) return;
 		const offset = reset ? 0 : histOffset;
+		if (!reset && offset >= histTotal) return;
+		histLoading = true;
 		try {
 			const params = new URLSearchParams({
 				date,
@@ -232,8 +257,15 @@
 			histTotal = d.total;
 			histOffset = histItems.length;
 		} catch {
-			histItems = [];
+			if (reset) histItems = [];
+		} finally {
+			histLoading = false;
 		}
+	}
+
+	function loadMore() {
+		if (q.trim().length >= 2) loadMoreHits();
+		else loadHistory(false);
 	}
 
 	async function changeDate() {
@@ -276,6 +308,24 @@
 			clearInterval(ins);
 			window.removeEventListener('hashchange', onHash);
 		};
+	});
+
+	$effect(() => {
+		if (tab !== 'history') return;
+		const nearBottom = (el: Element | null) => {
+			if (!el || !(el instanceof HTMLElement)) return false;
+			return el.scrollHeight - el.scrollTop - el.clientHeight < 700;
+		};
+		const handler = (e: Event) => {
+			const target = e.target;
+			if (target === document || target === document.documentElement || target === document.body) {
+				if (nearBottom(document.scrollingElement as HTMLElement | null)) loadMore();
+			} else if (target instanceof HTMLElement && nearBottom(target)) {
+				loadMore();
+			}
+		};
+		document.addEventListener('scroll', handler, true);
+		return () => document.removeEventListener('scroll', handler, true);
 	});
 </script>
 
@@ -518,7 +568,7 @@
 					{#if searching}<span class="text-[11px] text-[#a49e8e]">ищу…</span>{/if}
 					{#if q.trim().length >= 2}
 						<span class="text-[11px] text-[#a49e8e]">
-							{hits.length} {plural(hits.length, 'совпадение', 'совпадения', 'совпадений')}{hits.length >= 50 ? ' (первые 50)' : ''}
+							{#if searching && hits.length === 0}ищу…{:else}показано {hits.length} из {hitsTotal}{/if}
 						</span>
 					{/if}
 				</div>
@@ -535,12 +585,18 @@
 								</li>
 							{/each}
 						</ul>
+						
+						{#if searching}
+							<p class="py-3 text-center text-[11px] text-[#a49e8e]">загружаю…</p>
+						{:else if hits.length >= hitsTotal}
+							<p class="py-3 text-center text-[11px] text-[#6f7768]">это все совпадения</p>
+						{/if}
 					{/if}
 				{:else}
 					<div class="mt-2">
 						<div class="mb-2 flex items-baseline justify-between text-[11px] text-[#bcb6a6]">
 							<span>{date}</span>
-							<span>показано {histFeed.length} из {histTotal}</span>
+							<span>показано {histItems.length} из {histTotal}</span>
 						</div>
 						{#if histFeed.length === 0}
 							<p class="py-10 text-center text-[13px] text-[#bcb6a6]">за этот день записей нет</p>
@@ -549,14 +605,12 @@
 								<ul class="divide-y divide-[#1e272f]">
 									{#each histFeed as x (x.t0 + x.text)}{@render row(x)}{/each}
 								</ul>
+								
 							</div>
-							{#if histOffset < histTotal}
-								<button
-									onclick={() => loadHistory(false)}
-									class="mt-3 w-full rounded-md border border-[#26313a] py-2 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd]"
-								>
-									показать ещё {Math.min(HIST_PAGE, histTotal - histOffset)}
-								</button>
+							{#if histLoading}
+								<p class="py-3 text-center text-[11px] text-[#a49e8e]">загружаю…</p>
+							{:else if histOffset >= histTotal}
+								<p class="py-3 text-center text-[11px] text-[#6f7768]">это весь день</p>
 							{/if}
 						{/if}
 					</div>

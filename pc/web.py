@@ -158,12 +158,13 @@ def dates_available():
     return sorted(d for d in ds if DATE_RE.match(d))
 
 
-def search_transcripts(term, limit=50):
-    """Substring search across every day, newest first."""
+def search_transcripts(term, offset=0, limit=50, max_scan=3000):
+    """Substring search across every day, newest first. Returns (hits, total)."""
     q = (term or "").strip().lower()
     if len(q) < 2:
-        return []
+        return [], 0
     hits = []
+    total = 0
     for path in sorted(glob.glob(os.path.join(TRANS, "*.jsonl")), reverse=True):
         date = os.path.basename(path)[:-6]
         try:
@@ -175,12 +176,14 @@ def search_transcripts(term, limit=50):
                     text = row.get("text") or ""
                     if q not in text.lower():
                         continue
-                    hits.append({"date": date, "t": row["start"][11:19], "text": text})
-                    if len(hits) >= limit:
-                        return hits
+                    if offset <= total < offset + limit:
+                        hits.append({"date": date, "t": row["start"][11:19], "text": text})
+                    total += 1
+                    if total >= max_scan:
+                        return hits, total
         except Exception:
             continue
-    return hits
+    return hits, total
 
 
 def tail(path, n=8):
@@ -458,7 +461,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/search"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            self._json({"hits": search_transcripts(q.get("q", [""])[0])})
+            term = q.get("q", [""])[0]
+            try:
+                offset = max(0, int(q.get("offset", ["0"])[0]))
+            except ValueError:
+                offset = 0
+            try:
+                limit = min(100, max(1, int(q.get("limit", ["50"])[0])))
+            except ValueError:
+                limit = 50
+            hits, total = search_transcripts(term, offset, limit)
+            self._json({"hits": hits, "total": total, "offset": offset})
             return
         if self.path.startswith("/api/builds"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
