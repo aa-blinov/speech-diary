@@ -30,7 +30,7 @@
 		st?: State | null;
 		dates?: string[];
 		busy?: string | null;
-		onenroll: (x: Item) => void;
+		onenroll: (x: Item, negative?: boolean) => void;
 		ongoday: (d: string) => void;
 	} = $props();
 
@@ -244,6 +244,15 @@
 			<input type="range" min="0.2" max="0.9" step="0.05" bind:value={thr} class="h-1 w-24 cursor-pointer appearance-none rounded-full bg-[#242e36] accent-[#a9bb95]" />
 			<span class="w-8 font-mono tabular-nums">{thr.toFixed(2)}</span>
 		</label>
+		{#if st?.threshold != null && Math.abs((st.threshold ?? 0) - thr) > 0.001}
+			<button
+				onclick={() => (thr = Number(st?.threshold ?? thr))}
+				title="Порог между самой тихой твоей фразой и самым громким чужим голосом"
+				class="rounded border border-[#26313a] px-1.5 py-0.5 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd]"
+			>
+				совет {(st.threshold ?? 0).toFixed(2)}
+			</button>
+		{/if}
 		<span class="text-[11px] sm:ml-auto {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'}">
 			{#if st?.rating?.running}считаю близость {st.rating.done}/{st.rating.total}{:else if st?.profile}профиль голоса есть{:else}профиль не задан{/if}
 		</span>
@@ -303,6 +312,14 @@
 							class="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[#bcb6a6] transition hover:text-[#cfe0b8] focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:min-h-9 max-sm:px-2.5 max-sm:text-[12px]"
 						>
 							{busy === x.t0 ? '…' : 'это я'}
+						</button>
+						<button
+							onclick={() => onenroll(x, true)}
+							disabled={busy === x.t0}
+							aria-label="Отметить как чужой голос"
+							class="shrink-0 rounded px-1 py-0.5 text-[10px] text-[#6f7768] opacity-0 transition hover:text-[#e08a78] focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-50 max-lg:opacity-100 max-sm:min-h-9"
+						>
+							не я
 						</button>
 					</li>
 				{/each}

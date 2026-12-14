@@ -9,6 +9,7 @@ export type State = {
 	phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null; chunkLen: number };
 	pipeline: { done: number; pending: number; lastRun: number | null; tail: string[] };
 	diskFreeGB: number | null;
+	threshold?: number | null;
 	rating?: { running: boolean; done: number; total: number; at: number } | null;
 	profanity?: {
 		total: number;

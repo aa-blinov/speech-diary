@@ -376,6 +376,7 @@ def build_state(date, tz=None, with_feed=True):
         "segments": sum(1 for s in segs if re.search(r"[0-9A-Za-zА-Яа-яЁё]", s["text"])),
         "feed": feed,
         "profile": os.path.exists(speaker.PROFILE),
+        "threshold": speaker.suggest_threshold(),
         "last": ({"t": last["t0"].strftime("%H:%M:%S"), "text": last["text"]} if last else None),
         "phone": {"chunks": len(files),
                   "lastAge": (now - last_chunk["mtime"]) if last_chunk else None,
@@ -555,6 +556,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", 0))
             req = json.loads(self.rfile.read(n) or b"{}")
+            if req.get("action") == "reset":
+                speaker.reset()
+                start_rerate()
+                self._json({"ok": True})
+                return
             name = os.path.basename(req["file"])
             wav = wav_for(name)
             if not wav:
@@ -575,9 +581,12 @@ class Handler(BaseHTTPRequestHandler):
             if v is None:
                 self._json({"ok": False, "error": "short"}, 400)
                 return
-            speaker.add_to_profile(v)
+            if req.get("negative"):
+                speaker.add_negative(v)
+            else:
+                speaker.add_to_profile(v)
             start_rerate()
-            self._json({"ok": True})
+            self._json({"ok": True, "threshold": speaker.suggest_threshold()})
         except Exception as e:
             self._json({"ok": False, "error": str(e)}, 500)
 

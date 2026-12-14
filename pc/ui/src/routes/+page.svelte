@@ -105,19 +105,21 @@
 		}
 	}
 
-	async function enroll(x: Item) {
+	async function enroll(x: Item, negative = false) {
 		busy = x.t0;
 		try {
 			const r = await fetch('/api/enroll', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ file: x.file, start: x.t0, end: x.t1, a: x.a, b: x.b })
+				body: JSON.stringify({ file: x.file, start: x.t0, end: x.t1, a: x.a, b: x.b, negative })
 			});
 			if (!r.ok) throw new Error(String(r.status));
 			err = '';
 			await load();
 		} catch {
-			err = 'не удалось записать голос: фрагмент короткий или сервер не ответил';
+			err = negative
+				? 'не удалось запомнить чужой голос: фрагмент короткий или сервер не ответил'
+				: 'не удалось записать голос: фрагмент короткий или сервер не ответил';
 		} finally {
 			busy = null;
 		}
