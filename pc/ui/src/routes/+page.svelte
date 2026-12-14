@@ -15,6 +15,7 @@
 		pipeline: { done: number; pending: number; lastRun: number | null; tail: string[] };
 		diskFreeGB: number | null;
 		rating?: { running: boolean; done: number; total: number; at: number } | null;
+		profanity?: { total: number; classes: { key: string; label: string; count: number }[] } | null;
 	};
 
 	let st = $state<State | null>(null);
@@ -278,6 +279,23 @@
 					<dd class="mt-0.5 text-[17px] text-[#f2ecdd]">{st?.phone.chunks ?? 0}</dd>
 				</div>
 			</dl>
+
+			{#if st?.profanity && st.profanity.total > 0}
+				<div class="mt-6">
+					<div class="flex items-baseline justify-between text-[11px] text-[#bcb6a6]">
+						<span>мат</span>
+						<span class="font-mono tabular-nums text-[#f2ecdd]">{st.profanity.total}</span>
+					</div>
+					<ul class="mt-2 space-y-1 text-[12px]">
+						{#each st.profanity.classes as c (c.key)}
+							<li class="flex items-baseline justify-between gap-3">
+								<span class="text-[#bcb6a6]">{c.label}</span>
+								<span class="font-mono tabular-nums text-[#f2ecdd]">{c.count}</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
+			{/if}
 
 <!-- 24-hour ruler -->
 			<div class="mt-6">

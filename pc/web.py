@@ -22,6 +22,7 @@ import numpy as np
 
 import speaker
 import config
+import profanity
 
 AUDIO = str(config.AUDIO)
 TRANS = str(config.TRANS)
@@ -295,6 +296,7 @@ def build_state(date, tz=None):
                      "tail": tail(PIPELINE_LOG, 6)},
         "diskFreeGB": free_gb,
         "rating": rating_state(),
+        "profanity": profanity.count_many(s["text"] for s in segs),
     }
 
 

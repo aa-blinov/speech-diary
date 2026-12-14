@@ -37,6 +37,11 @@ The page exists to answer one question: **"what did I say?"** Hence the shape:
 a dense feed with the time in the left gutter, the latest phrase large at the
 top, the voice score in the right margin.
 
+The side column also counts profanity for the day and groups it by class:
+anatomy, the verb, interjections, insults, scatology. Matching is word-level
+with letter guards, so "хлеб", "сразу" and "сукно" are not miscounted, and
+`pc/tests/test_profanity.py` pins those cases.
+
 ## How it works
 
 1. **Recording.** `phone/rec.sh` writes one-minute chunks to `/sdcard/rec_tmp` and
