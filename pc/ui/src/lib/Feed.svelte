@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { Switch } from 'bits-ui';
+	import Popover from './Popover.svelte';
 	import type { Item, Jump, State } from './types';
 	import { inview } from './inview';
 	import { secs, splitHits, tzMin } from './format';
@@ -253,9 +254,48 @@
 				совет {(st.threshold ?? 0).toFixed(2)}
 			</button>
 		{/if}
-		<span class="text-[11px] sm:ml-auto {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'}">
-			{#if st?.rating?.running}считаю близость {st.rating.done}/{st.rating.total}{:else if st?.profile}профиль голоса есть{:else}профиль не задан{/if}
-		</span>
+		<Popover align="right" panelClass="w-[min(360px,calc(100vw-2rem))]">
+			{#snippet trigger({ toggle })}
+				<button
+					onclick={toggle}
+					aria-label="Как работает определение голоса"
+					class="flex items-center gap-1.5 text-[11px] sm:ml-auto {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'} transition hover:text-[#f2ecdd]"
+				>
+					<span class="grid size-4 place-items-center rounded-full border border-current text-[9px] leading-none">i</span>
+					{#if st?.rating?.running}
+						считаю близость {st.rating.done}/{st.rating.total}
+					{:else if st?.profile}
+						профиль голоса есть
+					{:else}
+						профиль не задан
+					{/if}
+				</button>
+			{/snippet}
+			{#snippet children()}
+				<div class="space-y-2 text-[12px] leading-relaxed text-[#e7dfcf]">
+					<p>
+						Каждая фраза превращается в вектор голоса (модель CAM++, 192 числа). Профиль —
+						среднее векторов, которые ты отметил <b>«это я»</b>. Оценка строки — косинус между
+						фразой и профилем: 0 — совсем другой голос, 1 — тот же.
+					</p>
+					<p>
+						<b>«не я»</b> не попадает в профиль. Оно только показывает, где заканчивается чужой
+						голос, и из этого считается кнопка <b>«совет»</b> — порог между самой тихой твоей
+						фразой и самым громким чужим голосом.
+					</p>
+					<p class="text-[#a49e8e]">
+						Как настроить: отметь 2–3 своих фразы длиннее двух секунд и 1–2 чужих (телевизор,
+						собеседник), затем нажми «совет» и включи «только мой голос».
+					</p>
+					<ul class="list-disc space-y-1 pl-4 text-[#a49e8e]">
+						<li>фразы короче 0,5 с не оцениваются — «да», «угу» останутся без цифры;</li>
+						<li>музыка и несколько голосов сразу дают мусорный вектор;</li>
+						<li>профиль один: двух человек в комнате он не разделит;</li>
+						<li>вектор хранится локально в <code>voice_profile.npy</code>, речь из него не восстановить.</li>
+					</ul>
+				</div>
+			{/snippet}
+		</Popover>
 	</div>
 
 	{#if pendingNew}
@@ -317,7 +357,7 @@
 							onclick={() => onenroll(x, true)}
 							disabled={busy === x.t0}
 							aria-label="Отметить как чужой голос"
-							class="shrink-0 rounded px-1 py-0.5 text-[10px] text-[#6f7768] opacity-0 transition hover:text-[#e08a78] focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-50 max-lg:opacity-100 max-sm:min-h-9"
+							class="shrink-0 rounded px-1 py-0.5 text-[10px] text-[#8a8576] transition hover:text-[#e08a78] focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-9"
 						>
 							не я
 						</button>
