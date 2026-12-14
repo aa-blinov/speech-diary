@@ -393,6 +393,105 @@ def build_state(date, tz=None, with_feed=True):
 
 
 
+APP_HTML = """<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#070a0e">
+<meta http-equiv="refresh" content="5">
+<title>Дневник речи</title>
+<style>
+:root{--bg:#070a0e;--paper:#f2ecdd;--dim:#a49e8e;--line:#26313a;--red:#e2674c;--sage:#a9bb95}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--paper);font:15px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:520px;margin:0 auto;padding:14px 16px 40px}
+header{display:flex;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:10px}header>.date{margin-left:auto}
+h1{font-size:15px;font-weight:500;margin:0}
+.date{margin-left:auto;color:var(--dim);font-size:12px}
+.state{display:flex;align-items:center;margin:12px 0 4px;font-size:14px}.state>*{margin-right:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:#5b5446;flex:none}
+.dot.live{background:var(--red)}
+.dot.warn{background:#d9a441}
+.mono{font-variant-numeric:tabular-nums;font-family:ui-monospace,Consolas,monospace}
+.dim{color:var(--dim)}
+.row{display:flex;justify-content:space-between;font-size:13px;padding:2px 0}.row>*{margin-left:12px}
+.big{display:flex;margin:12px 0 6px}.big>div{margin-right:24px}
+.big div{font-size:22px;font-variant-numeric:tabular-nums}
+.big span{display:block;font-size:11px;color:var(--dim);margin-bottom:2px}
+ul{list-style:none;margin:10px 0 0;padding:0}
+li{display:flex;padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.35}li>.t{margin-right:10px}
+li .t{color:var(--dim);font-size:12px;min-width:58px;font-variant-numeric:tabular-nums;padding-top:2px}
+a{color:var(--sage);font-size:12px;text-decoration:none;border-bottom:1px solid #a9bb9555}
+footer{margin-top:18px;font-size:11px;color:#6f7768}
+</style></head><body><div class="wrap">
+<header><h1>Дневник речи</h1><span class="date">@@DATE@@</span></header>
+<div class="state"><span class="dot @@DOT@@"></span><b>@@STATE@@</b><span class="mono dim">@@CHUNK@@</span><span class="dim">@@SYNCED@@</span></div>
+<div class="big">
+  <div><span>речи</span>@@MINUTES@@</div>
+  <div><span>фраз</span>@@SEGMENTS@@</div>
+  <div><span>мат</span>@@MAT@@</div>
+  <div><span>очередь</span>@@QUEUE@@</div>
+</div>
+<div class="row"><span class="dim">синхронизация</span><span>@@SYNCED_DETAIL@@</span></div>
+<div class="row"><span class="dim">кусков в архиве</span><span class="mono">@@CHUNKS@@</span></div>
+<ul>@@FEED@@</ul>
+<p><a href="/">полный дашборд</a></p>
+<footer>обновляется само · звук и текст остаются на твоих устройствах</footer>
+</div></body></html>"""
+
+
+def render_phone():
+    date = (dates_available() or [dt.date.today().isoformat()])[-1]
+    st = build_state(date)
+    phone = st["phone"]
+    beat = phone.get("beatAge")
+    src = phone.get("beatSrc")
+    live = beat is not None and beat < (90 if src == "file" else 32)
+    warn = not live and beat is not None and beat < 900
+    if live:
+        state = "пишет"
+        dot = "live"
+        chunk = ""
+        if phone.get("chunkAge") is not None:
+            age = int(phone["chunkAge"])
+            length = phone.get("chunkLen") or 60
+            chunk = f"{age // 60}:{age % 60:02d} / {length // 60}:{length % 60:02d}"
+    else:
+        state = "молчит" if warn else "не на связи"
+        dot = "warn" if warn else ""
+        ago = phone.get("lastAge")
+        chunk = f"{int(ago)} с" if ago is not None and ago < 120 else (f"{int(ago / 60)} мин" if ago else "")
+
+    def esc(s):
+        return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    rows = []
+    for item in st["feed"][:8]:
+        if not item["text"].strip():
+            continue
+        rows.append(f'<li><span class="t mono">{item["t"]}</span><span>{esc(item["text"])}</span></li>')
+
+    minutes = round(st["totalSec"] / 60)
+    synced = "синк ок" if phone.get("synced") else ("нет синка" if phone.get("synced") is False else "синк ?")
+    values = {
+        "@@DATE@@": date,
+        "@@DOT@@": dot,
+        "@@STATE@@": state,
+        "@@CHUNK@@": chunk,
+        "@@SYNCED@@": synced,
+        "@@MINUTES@@": f"{minutes} мин",
+        "@@SEGMENTS@@": str(st["segments"]),
+        "@@MAT@@": str((st.get("profanity") or {}).get("total", 0)),
+        "@@QUEUE@@": str(st["pipeline"]["pending"]),
+        "@@CHUNKS@@": str(phone["chunks"]),
+        "@@SYNCED_DETAIL@@": "да" if phone.get("synced") else "нет",
+        "@@FEED@@": "\n".join(rows) or '<li class="dim">за сегодня ещё нет фраз</li>',
+    }
+    html = APP_HTML
+    for token, value in values.items():
+        html = html.replace(token, value)
+    return html
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -555,6 +654,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
             else:
                 self.send_error(404)
+            return
+        if self.path == "/app" or self.path.startswith("/app?"):
+            body = render_phone().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
         rel = urllib.parse.unquote(self.path.lstrip("/").split("?")[0])
         if not rel or rel.endswith("/"):

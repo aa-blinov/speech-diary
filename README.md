@@ -161,17 +161,23 @@ cp config.example.json config.local.json
 
 ## Dashboard
 
-Three sections, one job each, addressable by hash:
+One page per day, addressed as `#/YYYY-MM-DD`:
 
-- **сейчас** — what is happening right now: recording state, the latest phrase,
-  today's feed, the voice filter. The date picker is hidden here on purpose. The
-  live feed carries the last 80 phrases, then a button to the full day.
-- **история** — any day, plus search across every transcript. Rows load as you
-  scroll: 200 at a time for a day, 50 for search results, with "показано 400 из
-  1744" in the header, so nothing is cut off.
-- **итоги** — the day in a paragraph, then topics, tasks, promises, decisions and
-  ideas; tasks are checkboxes that persist, and every build attempt is listed
-  under "история сборок" with time, status, model and duration.
+- header: `‹ дата ›`, a month calendar with minutes per day, global search, the
+  recording dot with its status sheet;
+- day strip: minutes, phrases, profanity, plus a 24-hour ruler that jumps the
+  feed to an hour;
+- feed: the day's phrases, paged in both directions, with the voice filter;
+- insights panel (right on desktop, a "Фразы | Итоги" switch on the phone):
+  summary, topics, tasks with checkboxes, promises, decisions, ideas, rebuild
+  and the build log;
+- search: results grouped by day; a hit opens the day at that phrase, scrolls
+  to it and highlights the query.
+
+`/app` is a separate, server-rendered page for the phone: no JavaScript, a meta
+refresh every 5 seconds, recording state, the current chunk, today's totals, the
+queue and the last phrases. It exists because Chrome 83 on the test phone is too
+old for the SvelteKit bundle.
 
 ## Day insights
 

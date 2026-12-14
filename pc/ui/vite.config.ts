@@ -4,6 +4,10 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+	build: {
+		// the phone runs Chrome 83 (Android 11, offline, so never updated)
+		target: 'es2018'
+	},
 	server: {
 		proxy: {
 			'/api': 'http://127.0.0.1:8090',

@@ -42,12 +42,43 @@ for f in "$TMP"/*.opus; do
   fi
 done
 
-# Heartbeat: the dashboard reads it over adb, or from Syncthing without a cable
+# Heartbeat: the dashboard reads it over adb, or from Syncthing without a cable.
+# Every 30 s the same loop updates an ongoing notification, so the phone itself
+# shows whether it is recording and whether anything is still waiting to sync.
+PC_URL="${PC_URL:-http://192.168.0.100:8090/}"
 (
+  STKEY=$(grep -o '<apikey>[^<]*' "$HOME_DIR/.config/syncthing/config.xml" 2>/dev/null | head -1 | cut -d'>' -f2)
+  FID=""
+  tick=0
   while true; do
     CUR=$(cat "$HOME_DIR/cur_chunk" 2>/dev/null || echo "")
     printf '{"ts":%s,"chunk":"%s"}' "$(date +%s)" "$CUR" > "$OUT/status.json.tmp"
     mv "$OUT/status.json.tmp" "$OUT/status.json"
+
+    if [ $((tick % 3)) -eq 0 ]; then
+      need=""
+      size=$(du -sm "$OUT" 2>/dev/null | cut -f1)
+      if [ -n "$STKEY" ]; then
+        if [ -z "$FID" ]; then
+          FID=$(curl -s -m 3 -H "X-API-Key: $STKEY" \
+            "http://127.0.0.1:8384/rest/config/folders" 2>/dev/null \
+            | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+        fi
+        if [ -n "$FID" ]; then
+          st=$(curl -s -m 3 -H "X-API-Key: $STKEY" \
+            "http://127.0.0.1:8384/rest/db/status?folder=$FID" 2>/dev/null)
+          nf=$(echo "$st" | sed -n 's/.*"needFiles":[[:space:]]*\([0-9]*\).*/\1/p' | head -1)
+          nb=$(echo "$st" | sed -n 's/.*"needBytes":[[:space:]]*\([0-9]*\).*/\1/p' | head -1)
+          [ -n "$nf" ] && need=" · ждёт синка: $nf ($((nb / 1048576)) МБ)"
+        fi
+      fi
+      body="пишу · ${size:-?} МБ$need"
+      termux-notification --id diary-status --title "Дневник речи" \
+        --content "$body" --priority low --ongoing \
+        --action "am start -a android.intent.action.VIEW -d $PC_URL" >/dev/null 2>&1
+    fi
+
+    tick=$((tick + 1))
     sleep 10
   done
 ) >/dev/null 2>&1 &

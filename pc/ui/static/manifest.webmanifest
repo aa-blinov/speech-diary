@@ -1,0 +1,17 @@
+{
+  "name": "Дневник речи",
+  "short_name": "Дневник",
+  "description": "Что я говорил: лента фраз, поиск по истории, итоги дня",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070a0e",
+  "theme_color": "#070a0e",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
