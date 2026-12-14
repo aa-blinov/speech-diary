@@ -285,8 +285,8 @@
 			</dl>
 
 			{#if st?.profanity && st.profanity.total > 0}
-				<div class="mt-6 border-t border-[#26313a] pt-4">
-					<div class="flex items-baseline justify-between">
+				<div class="mt-6">
+					<div class="flex items-baseline justify-between border-b border-[#26313a] pb-2">
 						<span class="text-[12px] text-[#bcb6a6]">мат</span>
 						<span class="text-[17px] tabular-nums text-[#f2ecdd]">{st.profanity.total}</span>
 					</div>
