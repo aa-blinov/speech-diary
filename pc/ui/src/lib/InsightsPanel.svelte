@@ -123,6 +123,7 @@
 			onclick={() => build(true, false)}
 			disabled={running}
 			class="px-1 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+			title="Дополнить прошлую сводку новыми фразами, не перечитывая день заново"
 		>
 			пересобрать
 		</button>
@@ -144,6 +145,8 @@
 				<button onclick={() => (viewId = null)} class="ml-auto text-[#bcb6a6] transition hover:text-[#f2ecdd]">
 					к последней
 				</button>
+			{:else if versions.some((v) => v.kind === 'full')}
+				<span class="ml-auto text-[#6f7768]">* — с нуля</span>
 			{/if}
 		</div>
 	{/if}
