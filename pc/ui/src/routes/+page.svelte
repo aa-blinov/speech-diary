@@ -285,10 +285,10 @@
 			</dl>
 
 			{#if st?.profanity && st.profanity.total > 0}
-				<div class="mt-6">
-					<div class="flex items-baseline justify-between text-[11px] text-[#bcb6a6]">
-						<span>мат</span>
-						<span class="font-mono tabular-nums text-[#f2ecdd]">{st.profanity.total}</span>
+				<div class="mt-6 border-t border-[#26313a] pt-4">
+					<div class="flex items-baseline justify-between">
+						<span class="text-[12px] text-[#bcb6a6]">мат</span>
+						<span class="text-[17px] tabular-nums text-[#f2ecdd]">{st.profanity.total}</span>
 					</div>
 					<ul class="mt-2 space-y-1 text-[12px]">
 						{#each st.profanity.classes as c (c.key)}
