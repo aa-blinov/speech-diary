@@ -1,4 +1,4 @@
-# Данные дневника — никогда в git
+# Diary data — never in git
 pc/audio/
 pc/transcripts/
 pc/models/
@@ -9,6 +9,8 @@ pc/pipeline.log
 pc/web.log
 pc/phone_offset.txt
 pc/pipeline.lock
+pc/rerate.lock
+pc/rerate.state.json
 pc/voice_profile.npy
 pc/config.local.json
 
@@ -24,11 +26,11 @@ pc/ui/build/
 pc/ui/.svelte-kit/
 npm-debug.log*
 
-# Редакторы и ОС
+# Editors and OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# Рабочие файлы дизайна
+# Design working files
 .impeccable/

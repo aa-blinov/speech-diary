@@ -1,5 +1,5 @@
 @echo off
-rem Дашборд с перезапуском при падении.
+rem Dashboard with automatic restart after a crash.
 setlocal
 set PYTHONIOENCODING=utf-8
 cd /d "%~dp0"

@@ -1,18 +1,18 @@
-# Телефон
+# Phone
 
-## Что понадобится
+## What you need
 
-- Android 7+ (проверено на Pixel 2 XL, Android 11, стоковая прошивка);
-- [Termux](https://f-droid.org/packages/com.termux/) — именно с F-Droid, версия из
-  Google Play устарела;
-- [Termux:API](https://f-droid.org/packages/com.termux.api/) — доступ к микрофону;
-- [Termux:Boot](https://f-droid.org/packages/com.termux.boot/) — автозапуск после
-  перезагрузки;
-- Syncthing — ставится пакетом внутри Termux, отдельное приложение не нужно.
+- Android 7+ (tested on a Pixel 2 XL running Android 11, stock firmware);
+- [Termux](https://f-droid.org/packages/com.termux/) from F-Droid — the Play
+  Store build is outdated;
+- [Termux:API](https://f-droid.org/packages/com.termux.api/) for microphone
+  access;
+- [Termux:Boot](https://f-droid.org/packages/com.termux.boot/) for autostart;
+- Syncthing, installed as a Termux package. A separate app is not needed.
 
-Root и разблокированный загрузчик **не нужны**.
+No root and no unlocked bootloader.
 
-## Установка
+## Install
 
 ```bash
 pkg update
@@ -24,79 +24,79 @@ bash install.sh
 
 `install.sh`:
 
-1. останавливает старую запись, если она была;
-2. копирует `rec.sh` в `~` и в `~/.termux/boot/00-rec.sh`;
-3. запускает запись и печатает текущий `status.json`.
+1. stops an existing recording loop, if any;
+2. copies `rec.sh` to `~` and to `~/.termux/boot/00-rec.sh`;
+3. starts recording and prints the current `status.json`.
 
-Проверить, что пишет:
+Check that it records:
 
 ```bash
-ls -la /sdcard/rec_tmp/          # файл текущего куска растёт
+ls -la /sdcard/rec_tmp/          # current chunk is growing
 cat /sdcard/rec/status.json      # {"ts":...,"chunk":"..."}
-ls -la /sdcard/rec/*.opus        # готовые куски
+ls -la /sdcard/rec/*.opus        # finished chunks
 ```
 
-## Разрешения, без которых не работает
+## Permissions without which nothing works
 
-1. **Микрофон.** При первом `termux-microphone-record` Android спросит
-   разрешение — разрешить. Если запрос не появился, проверить в настройках
-   приложения Termux.
-2. **Батарея.** Настройки → Приложения → Termux → Батарея → «Без ограничений».
-   Иначе система усыпит запись через несколько минут.
-3. **Автозапуск.** Открыть Termux:Boot один раз после установки (это регистрирует
-   его как получателя загрузки), иначе `~/.termux/boot/00-rec.sh` не выполнится.
-4. **Доступ к файлам.** Termux должен иметь доступ к `/sdcard` (на Android 11+
-   это выдаётся через `termux-setup-storage`, запустить один раз).
+1. **Microphone.** The first `termux-microphone-record` triggers an Android
+   permission prompt — allow it. If the prompt never appears, check Termux in
+   system settings.
+2. **Battery.** Settings → Apps → Termux → Battery → "Unrestricted". Otherwise
+   Android suspends the recording after a few minutes.
+3. **Autostart.** Open Termux:Boot once after installing so it registers as a
+   boot receiver; otherwise `~/.termux/boot/00-rec.sh` never runs.
+4. **Storage.** On Android 11+ run `termux-setup-storage` once so Termux can
+   write to `/sdcard`.
 
-## Как устроена запись
+## How recording works
 
-`termux-microphone-record` пишет opus 48 кбит/с моно. Куски по 5 минут:
+`termux-microphone-record` writes opus at 48 kbit/s mono, in 5-minute chunks:
 
 ```
-/sdcard/rec_tmp/20261214-141230.opus   ← пишется сейчас
-/sdcard/rec/20261214-141230.opus       ← готовый кусок
+/sdcard/rec_tmp/20261214-141230.opus   ← being written
+/sdcard/rec/20261214-141230.opus       ← finished
 ```
 
-Перенос делается одним `mv` после закрытия файла. Это важно: Syncthing не
-должен видеть недописанный файл, иначе получит его дважды и создаст конфликтную
-копию.
+The move is a single `mv` after the file is closed. This matters: Syncthing must
+never see a half-written file, or it will sync it twice and produce conflict
+copies.
 
-Heartbeat для дашборда — `status.json`, перезаписывается раз в 10 секунд. Он
-лежит в синхронизируемой папке, но компьютер читает его ещё и напрямую по adb,
-поэтому статус на странице обновляется за секунды, а не за минуты.
+The dashboard heartbeat is `status.json`, rewritten every 10 seconds. It sits in
+the shared directory, but the computer also reads it directly over adb, so the
+page updates in seconds rather than minutes.
 
 ## Syncthing
 
-Внутри Termux:
+Inside Termux:
 
 ```bash
 syncthing serve --home="$HOME/.config/syncthing" --no-browser
 ```
 
-Открыть `http://127.0.0.1:8384/` (или с компьютера по IP телефона), создать
-папку:
+Open `http://127.0.0.1:8384/` (or the phone's IP from the computer) and create a
+folder:
 
-- путь: `/sdcard/rec`
-- режим: **Send Only**
-- подключить к компьютеру, на компьютере принять папку в режиме
-  **Receive Only** с путём `pc/audio/rec` (или тем, что указан в
-  `config.local.json` → `audio`).
+- path: `/sdcard/rec`
+- mode: **Send Only**
+- share it with the computer, and accept it there as **Receive Only** at
+  `pc/audio/rec` (or whatever `config.local.json` says under `audio`).
 
-`rec.sh` сам поднимает Syncthing, если тот не запущен.
+`rec.sh` starts Syncthing itself if it is not running.
 
-## Если телефон перезагрузился
+## After a reboot
 
-Termux:Boot запускает `~/.termux/boot/00-rec.sh`, тот поднимает Syncthing и
-запись. Пропущенные куски остаются на телефоне и уезжают, когда появится сеть.
+Termux:Boot runs `~/.termux/boot/00-rec.sh`, which brings up Syncthing and the
+recording loop. Chunks recorded while offline stay on the phone and travel when
+the network returns.
 
-## Выключить запись
+## Stop and start
 
 ```bash
 pkill -f rec.sh
 termux-microphone-record -q
 ```
 
-Включить обратно:
+Back on:
 
 ```bash
 nohup bash ~/rec.sh >/dev/null 2>&1 &

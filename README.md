@@ -1,80 +1,93 @@
-# Дневник речи
+# Speech Diary
 
-Личный дневник речи: телефон пишет звук круглосуточно, компьютер расшифровывает
-его локально, а веб-страница показывает, что было сказано за день — с временем,
-поиском по ленте и отметкой «это мой голос».
+A private, always-on speech diary. A phone records around the clock, a computer
+transcribes it locally, and a web page shows what you said today — with
+timestamps, a feed you can scan in seconds, and a "this is my voice" mark that
+separates you from the TV in the background.
 
-Ничего не уходит в облако: запись, распознавание и голосовой профиль живут на
-своих устройствах.
+Nothing leaves your devices: audio, transcripts and the voice profile stay
+local.
 
 ```
- телефон (Android, Termux)                     компьютер (Windows/Linux/macOS)
+ phone (Android, Termux)                        computer (Windows/Linux/macOS)
 ┌──────────────────────────┐                 ┌──────────────────────────────────┐
-│ termux-microphone-record │  5-мин куски    │ pipeline.py                      │
+│ termux-microphone-record │  5-min chunks   │ pipeline.py                      │
 │        ↓                 │  ──Syncthing──▶ │  ffmpeg → GigaAM v4 + Silero VAD │
 │ /sdcard/rec_tmp → rec    │                 │  → transcripts/YYYY-MM-DD.jsonl  │
 │        ↓                 │                 │        ↓                         │
-│ status.json (heartbeat)  │  ──Syncthing──▶ │ web.py  +  Svelte-дашборд :8090  │
+│ status.json (heartbeat)  │  ──Syncthing──▶ │ web.py  +  Svelte dashboard :8090│
 └──────────────────────────┘                 └──────────────────────────────────┘
 ```
 
-## Зачем
+## Why
 
-Обычные диктофоны требуют нажимать «записать». Здесь ничего нажимать не нужно:
-телефон лежит на столе или в кармане и пишет. Утром открываешь страницу и
-читаешь, что говорил, — вместо того чтобы переслушивать часы аудио.
+The idea came from the **Plaud** voice recorder: a small device that is always
+recording, so you never have to press "record" before saying something
+important. You put it on the desk or clip it to a pocket, forget about it, and
+read the transcript later.
 
-Задача страницы — ответить на один вопрос: **«что я говорил»**. Отсюда и вид:
-плотная лента с временем в левом жёлобе, последняя фраза крупно сверху, оценка
-голоса в правом поле.
+That is the part worth copying. The part worth changing is that the audio is
+uploaded to someone else's servers and locked behind a subscription. This
+project keeps the always-on habit and moves the whole pipeline onto your own
+hardware: your phone records, your computer transcribes, your browser reads.
 
-## Как это работает
+Not affiliated with Plaud — just inspired by the idea.
 
-1. **Запись.** `phone/rec.sh` пишет куски по 5 минут в `/sdcard/rec_tmp`, а
-   готовый файл переносит в `/sdcard/rec`. В синхронизируемую папку попадают
-   только целые файлы — Syncthing не видит недописанный кусок и не рвёт его.
-2. **Доставка.** Syncthing в режиме send-only на телефоне и receive-only на
-   компьютере. Телефон может быть офлайн — файлы доедут, когда появится сеть.
-3. **Распознавание.** `pc/pipeline.py` берёт новые файлы, конвертирует в WAV
-   16 кГц, режет по тишине (Silero VAD) и распознаёт GigaAM v4 e2e RNNT через
-   `onnx-asr`. Результат — `transcripts/YYYY-MM-DD.jsonl` с абсолютными метками
-   времени и косинусной близостью к голосовому профилю.
-4. **Дашборд.** `pc/web.py` отдаёт собранный Svelte-фронтенд и JSON API на порту
-   8090. Страница сама обновляется каждые 2 секунды и показывает, идёт ли запись
-   прямо сейчас (heartbeat с телефона), а не «последний файл 5 минут назад».
+The page exists to answer one question: **"what did I say?"** Hence the shape:
+a dense feed with the time in the left gutter, the latest phrase large at the
+top, the voice score in the right margin.
 
-## Что нужно
+## How it works
 
-**Телефон:** Android, [Termux](https://termux.dev),
-[Termux:API](https://wiki.termux.com/wiki/Termux:API) и
-[Termux:Boot](https://wiki.termux.com/wiki/Termux:Boot) (для автозапуска после
-перезагрузки), Syncthing (ставится внутри Termux). Root **не нужен** — вся
-схема работает на обычном стоковом Android.
+1. **Recording.** `phone/rec.sh` writes 5-minute chunks to `/sdcard/rec_tmp` and
+   moves a chunk to `/sdcard/rec` only after it is closed. Syncthing therefore
+   never sees a half-written file.
+2. **Delivery.** Syncthing runs send-only on the phone and receive-only on the
+   computer. The phone may be offline for hours — files arrive when it is back.
+3. **Transcription.** `pc/pipeline.py` converts new chunks to 16 kHz WAV, splits
+   them on silence (Silero VAD) and recognises speech with GigaAM v4 e2e RNNT
+   through `onnx-asr`. Output is `transcripts/YYYY-MM-DD.jsonl` with absolute
+   timestamps and the cosine similarity to your voice profile.
+4. **Dashboard.** `pc/web.py` serves the built Svelte frontend and a JSON API on
+   port 8090. The page refreshes every 2 seconds and shows whether recording is
+   happening *right now* (a heartbeat from the phone), not "the last file was
+   5 minutes ago".
 
-**Компьютер:** Python 3.10+, ffmpeg в `PATH`, ~1 ГБ на модели, Windows или Linux.
+## Requirements
 
-## Установка: телефон
+**Phone:** Android, [Termux](https://termux.dev),
+[Termux:API](https://wiki.termux.com/wiki/Termux:API) and
+[Termux:Boot](https://wiki.termux.com/wiki/Termux:Boot) for survival across
+reboots, Syncthing (installed inside Termux). No root, no unlocked bootloader —
+this works on a stock Android phone.
+
+**Computer:** Python 3.10+, ffmpeg on `PATH`, ~1 GB for models, Windows, Linux
+or macOS.
+
+## Phone setup
 
 ```bash
-# в Termux
-pkg update && pkg install termux-api ffmpeg python
-pkg install syncthing        # или: apt install syncthing
+# inside Termux
+pkg update && pkg install termux-api ffmpeg python syncthing git
 
-# скопировать каталог phone/ на телефон (например, через git clone)
-cd phone && bash install.sh
+git clone https://github.com/aa-blinov/speech-diary.git
+cd speech-diary/phone
+bash install.sh
 ```
 
-`install.sh` положит `rec.sh` в домашний каталог, сделает копию в
-`~/.termux/boot/00-rec.sh` и запустит запись. Дальше:
+`install.sh` puts `rec.sh` in the home directory, copies it to
+`~/.termux/boot/00-rec.sh` and starts recording. Then:
 
-- выдать Termux разрешение на микрофон (системный запрос при первом запуске);
-- в Termux:Boot добавить автозапуск Termux (иначе после перезагрузки запись не
-  поднимется);
-- отключить оптимизацию батареи для Termux, иначе Android усыпит запись;
-- в Syncthing создать папку `/sdcard/rec` в режиме **Send Only** и подключить к
-  компьютеру.
+- allow the microphone permission Termux asks for;
+- open Termux:Boot once so it registers as a boot receiver;
+- set Termux battery usage to "unrestricted", otherwise Android kills the
+  recording after a few minutes;
+- in Syncthing, share `/sdcard/rec` as **Send Only** and accept it on the
+  computer as **Receive Only**.
 
-## Установка: компьютер
+Details and failure modes: [docs/install-phone.md](docs/install-phone.md).
+
+## Computer setup
 
 ```bash
 git clone https://github.com/aa-blinov/speech-diary.git
@@ -84,11 +97,10 @@ python -m venv venv
 venv\Scripts\activate          # Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
 
-# модели скачаются при первом запуске (нужен интернет один раз)
-python pipeline.py --pull      # забрать куски с телефона и расшифровать
+python pipeline.py --pull      # pull chunks from the phone and transcribe
 ```
 
-Дальше собрать дашборд и запустить:
+Build and start the dashboard:
 
 ```bash
 cd ui
@@ -98,86 +110,91 @@ cd ..
 python web.py --port 8090
 ```
 
-Открыть `http://127.0.0.1:8090/` или `http://<ip-компьютера>:8090/` с телефона.
+Open `http://127.0.0.1:8090/` or `http://<computer-ip>:8090/` from the phone.
 
-### Настройки
+### Configuration
 
-Все пути и идентификаторы берутся из `pc/config.local.json` (в git не попадает)
-или из переменных окружения `ASR_*`. Скопируйте пример и поправьте под себя:
+Paths and identifiers come from `pc/config.local.json` (git-ignored) or from
+`ASR_*` environment variables:
 
 ```bash
 cp config.example.json config.local.json
 ```
 
-| Ключ | Что это |
+| Key | Meaning |
 |---|---|
-| `root` | каталог с данными; по умолчанию — каталог с кодом |
-| `audio` | куда Syncthing кладёт куски (`root/audio/rec`) |
-| `transcripts` | куда писать расшифровки (`root/transcripts`) |
-| `models` | каталог с `campplus.onnx` для голосового профиля |
-| `serial` | серийник телефона для `adb` (пусто — первый подключённый) |
-| `adb` | путь к `adb`, если его нет в `PATH` |
-| `syncthing_config` | путь к `config.xml` Syncthing (для индикатора связи) |
-| `phone_id` | ID телефона в Syncthing (для индикатора связи) |
-| `asr_model` | имя модели `onnx-asr`, по умолчанию `gigaam-v4-e2e-rnnt` |
+| `root` | data directory; defaults to the code directory |
+| `audio` | where Syncthing puts chunks (`root/audio/rec`) |
+| `transcripts` | where transcripts go (`root/transcripts`) |
+| `models` | `campplus.onnx` for the voice profile |
+| `serial` | phone serial for `adb` (empty: the only attached device) |
+| `adb` | path to `adb` if it is not on `PATH` |
+| `syncthing_config` | Syncthing `config.xml`, for the "synced" indicator |
+| `phone_id` | the phone's Syncthing device ID, same indicator |
+| `asr_model` | `onnx-asr` model name, default `gigaam-v4-e2e-rnnt` |
 
-### Автозапуск
+### Automation
 
-- **Windows:** `run_web.bat` и `run_pipeline.bat` кладутся в Планировщик задач
-  (пайплайн — каждые 10 минут, веб — при входе). Ярлык на
-  `windows/start-dashboard.vbs` в папке автозагрузки запускает дашборд без окна.
-- **Linux/macOS:** cron на `pipeline.py` каждые 10 минут и systemd-юнит на
-  `web.py`.
+- **Windows:** register `run_pipeline.bat` in Task Scheduler every 10 minutes
+  and `run_web.bat` at logon. `windows/start-dashboard.vbs` starts the dashboard
+  without a console window.
+- **Linux/macOS:** cron for the pipeline, a systemd unit for `web.py` with
+  `Restart=always`.
 
-## Голосовой профиль
+## Voice profile
 
-Кнопка «это я» у фразы добавляет её эмбеддинг (CAM++, модель `campplus.onnx`) в
-`voice_profile.npy`. После двух-трёх своих фраз включается фильтр «только мой
-голос»: у каждой строки появляется близость 0…1, порог двигается ползунком.
+The "this is my voice" button on a phrase adds its CAM++ embedding to
+`voice_profile.npy`. After two or three phrases the profile is good enough to
+use the "my voice only" filter: every row shows a similarity score and you can
+move the threshold.
 
-Профиль — это усреднённый вектор, а не запись голоса. Удалить его — удалить
-`voice_profile.npy`; сами расшифровки не пострадают.
+Enrolling triggers a background recompute, so phrases transcribed before the
+profile existed get their scores too (about 30 seconds for a day of speech).
 
-## Приватность
+The profile is an averaged vector, not a recording — speech cannot be
+reconstructed from it. Delete the file to start over.
 
-- Аудио и текст не покидают устройства. Сеть нужна только Syncthing между
-  телефоном и компьютером и один раз — для скачивания моделей.
-- Дашборд не имеет авторизации: он рассчитан на доверенную домашнюю сеть.
-  Не выставляйте порт 8090 в интернет.
-- В репозитории нет ни записей, ни расшифровок, ни голосового профиля — только
-  код. `config.local.json` и каталоги с данными в `.gitignore`.
+## Privacy
 
-## Ограничения
+- Audio and text never leave your devices. The network is used only by
+  Syncthing between phone and computer, plus one-time model downloads.
+- The dashboard has no authentication: it is meant for a trusted home network.
+  Do not expose port 8090 to the internet.
+- The repository contains code only — no recordings, transcripts or voice
+  profiles. `config.local.json` and every data directory are in `.gitignore`.
 
-- **Модель русская.** GigaAM понимает русскую речь; на другом языке выдаст
-  бессмыслицу.
-- **Микрофон важнее модели.** Телефон в кармане или далеко на столе даёт тихую
-  запись (пик около −12 дБ), и качество падает сильнее, чем от смены модели.
-  Лучше класть телефон ближе или на подставку.
-- **Чужой голос.** Телевизор и разговоры рядом попадают в расшифровку. Именно
-  для этого нужен голосовой профиль, но он не спасает от всего.
-- **Стыки кусков.** Запись идёт кусками по 5 минут; между ними около секунды
-  тишины.
-- **Root не нужен, но и не поможет**: схема сознательно не трогает системные
-  разделы.
+## Limitations
 
-## Состав
+- **Russian speech.** GigaAM is a Russian model; other languages produce
+  nonsense. The interface is in Russian for the same reason — the diary is
+  Russian.
+- **The microphone matters more than the model.** A phone in a pocket or far
+  across the desk gives a quiet recording (peak around −12 dB) and quality
+  drops more than any model swap would fix. Keep it closer.
+- **Other voices.** A TV or a conversation nearby ends up in the transcript.
+  The voice profile helps, but it is not magic.
+- **Chunk seams.** Recording goes in 5-minute chunks with about a second of
+  silence between them.
+- **No root required** — and none of the tricks here depend on it.
+
+## Layout
 
 ```
 pc/
-  config.py          настройки и пути
-  pipeline.py        распознавание новых кусков
-  web.py             HTTP API + раздача дашборда
-  speaker.py         эмбеддинги голоса и профиль
-  report.py          текстовая сводка за день
+  config.py          paths and identifiers
+  pipeline.py        transcribe new chunks
+  rerate.py          recompute voice similarity after enrollment
+  web.py             HTTP API and static dashboard
+  speaker.py         CAM++ embeddings and the voice profile
+  report.py          plain-text daily summary
   ui/                SvelteKit + Tailwind 4 + bits-ui
 phone/
-  rec.sh             запись кусками и heartbeat
-  install.sh         установка и автозапуск
-windows/             шаблоны автозапуска
-docs/                подробности: архитектура, установка, разбор ошибок, деплой
+  rec.sh             chunked recording and heartbeat
+  install.sh         install and autostart
+windows/             startup helper
+docs/                architecture, setup, voice profile, troubleshooting
 ```
 
-## Лицензия
+## License
 
-MIT — см. [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

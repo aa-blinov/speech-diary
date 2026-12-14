@@ -1,5 +1,5 @@
 @echo off
-rem Один прогон пайплайна. Ставится в Планировщик задач Windows каждые 10 минут.
+rem One pipeline run. Register in Windows Task Scheduler every 10 minutes.
 setlocal
 set PYTHONIOENCODING=utf-8
 cd /d "%~dp0"

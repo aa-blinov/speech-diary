@@ -1,13 +1,13 @@
 """
-Обработка записей с телефона: opus -> wav 16k -> GigaAM v4 e2e RNNT int8 + VAD -> JSONL.
+Turn phone recordings into text: opus -> 16 kHz wav -> GigaAM v4 e2e RNNT + VAD -> JSONL.
 
-Запуск:
-    python pipeline.py            # обработать всё новое
-    python pipeline.py --pull     # сначала забрать новые файлы с телефона через adb
-    python pipeline.py --all      # перегнать заново все файлы
+Usage:
+    python pipeline.py            # process everything new
+    python pipeline.py --pull     # pull new files from the phone over adb first
+    python pipeline.py --all      # reprocess every file
 
-Файлы на телефоне: /sdcard/rec/YYYYMMDD-HHMMSS.opus
-Результат: <ASR_HOME>/transcripts/YYYY-MM-DD.jsonl
+Phone files: /sdcard/rec/YYYYMMDD-HHMMSS.opus
+Output: <ASR_HOME>/transcripts/YYYY-MM-DD.jsonl
 """
 import argparse
 import datetime as dt
@@ -86,7 +86,7 @@ MODEL = config.ASR_MODEL
 QUANT = config.ASR_QUANT
 VAD_OPTS = {"min_silence_duration_ms": 450, "speech_pad_ms": 30}
 
-# английские «заполнители» от мультиязычной модели — приводим к русским
+# English fillers produced by the multilingual model -> Russian equivalents
 FILLERS = {
     "mm-hmm": "Угу.", "mhm": "Угу.", "uh-huh": "Угу.", "uh": "Э.", "um": "Э.",
     "okay": "Ок.", "ok": "Ок.", "yeah": "Да.", "yes": "Да", "no": "Нет.",
@@ -108,11 +108,11 @@ def clean_text(t):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pull", action="store_true")
-    ap.add_argument("--all", action="store_true", help="перегнать все файлы заново")
+    ap.add_argument("--all", action="store_true", help="reprocess every file")
     args = ap.parse_args()
 
     if not acquire_lock():
-        print("уже выполняется")
+        print("already running")
         return
 
     try:
@@ -140,12 +140,12 @@ def main():
             open(os.path.join(OUT, d + ".jsonl"), "w", encoding="utf-8").close()
         save_state(done)
 
-    # не трогаем файлы, которые изменились только что (ещё могут досылаться)
+    # skip files touched in the last two minutes: they may still be syncing
     now = time.time()
     stable = [f for f in files if now - os.path.getmtime(os.path.join(SRC, f)) > 120]
     todo = [f for f in stable if f not in done]
     if not todo:
-        print(f"новых нет (всего {len(files)}, готовых {len(stable)})")
+        print(f"nothing new (total {len(files)}, ready {len(stable)})")
         return
 
     import onnx_asr
@@ -173,7 +173,7 @@ def main():
         with open(out_path, "a", encoding="utf-8") as f:
             for s in segs:
                 text = clean_text(s.text)
-                # латиница без кириллицы — галлюцинация на шуме или телевизоре
+                # Latin letters without Cyrillic: a hallucination on noise or TV
                 if text and not CYR.search(text) and re.search(r"[A-Za-z]", text):
                     continue
                 t0 = (start + dt.timedelta(seconds=float(s.start))).isoformat(timespec="milliseconds")
@@ -189,7 +189,7 @@ def main():
                 kept += 1
         done.add(name)
         save_state(done)
-        print(f"OK {name}: {kept} сегментов")
+        print(f"OK {name}: {kept} segments")
 
 
 if __name__ == "__main__":

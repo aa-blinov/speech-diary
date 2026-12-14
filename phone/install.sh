@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Устанавливает rec.sh и автозапуск при загрузке.
-# Запускать из Termux, находясь в каталоге, куда скопирован этот файл:
+# Installs rec.sh and its boot hook.
+# Run from Termux inside the directory this file was copied to:
 #   bash install.sh
 set -u
 
@@ -19,7 +19,7 @@ chmod +x "$HOME/rec.sh" "$HOME/.termux/boot/00-rec.sh"
 nohup bash "$HOME/rec.sh" >/dev/null 2>&1 &
 sleep 8
 
-echo "готово"
+echo "installed"
 cat /sdcard/rec/status.json 2>/dev/null
 echo
 pgrep -af "rec.sh" | head -2

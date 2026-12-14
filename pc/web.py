@@ -1,6 +1,6 @@
 """
-Веб-дашборд: запись, транскрипция, голосовой профиль.
-Запуск: python web.py --port 8090
+Web dashboard: recording state, transcripts, voice profile.
+Usage: python web.py --port 8090
 """
 import argparse
 import mimetypes
@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -42,7 +43,7 @@ STATUS_BACKOFF = 60
 
 
 def phone_status():
-    """Статус с телефона напрямую по adb; файл из синка — запасной вариант."""
+    """Phone status over adb; the synced file is the fallback."""
     cached = _status_cache["val"]
     now = time.time()
     if cached is not None and now - _status_cache["at"] < STATUS_TTL:
@@ -199,6 +200,32 @@ def phone_offset():
         return 360
 
 
+def rating_state():
+    """Progress of the background similarity recompute."""
+    try:
+        with open(config.ROOT / "rerate.state.json", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def start_rerate():
+    """Recalculate `sim` for stored transcripts in a separate process."""
+    running = rating_state()
+    if running and running.get("running") and time.time() - float(running.get("at", 0)) < 3600:
+        return
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rerate.py")
+    try:
+        subprocess.Popen(
+            [sys.executable, script],
+            cwd=os.path.dirname(script),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+
+
 def build_state(date, tz=None):
     shift = (tz - phone_offset()) if tz is not None else 0
     segs = load_segments(date)
@@ -237,8 +264,8 @@ def build_state(date, tz=None):
     last = segs[-1] if segs else None
     feed = []
     for s in segs[-80:][::-1]:
-        # смещения считаем от исходных (не сдвинутых) меток, иначе на другом поясе
-        # «это я» вырезает не тот фрагмент
+        # offsets come from the unshifted timestamps: with a client in another
+        # timezone the "this is me" button would cut the wrong fragment
         m = NAME_RE.match(s["file"])
         off_a = off_b = None
         if m:
@@ -266,6 +293,7 @@ def build_state(date, tz=None):
                      "lastRun": (now - os.path.getmtime(PIPELINE_LOG)) if os.path.exists(PIPELINE_LOG) else None,
                      "tail": tail(PIPELINE_LOG, 6)},
         "diskFreeGB": free_gb,
+        "rating": rating_state(),
     }
 
 
@@ -311,6 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "short"}, 400)
                 return
             speaker.add_to_profile(v)
+            start_rerate()
             self._json({"ok": True})
         except Exception as e:
             self._json({"ok": False, "error": str(e)}, 500)

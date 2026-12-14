@@ -1,14 +1,14 @@
-# Компьютер
+# Computer
 
-## Что понадобится
+## What you need
 
 - Python 3.10+;
-- [ffmpeg](https://ffmpeg.org/) в `PATH` (`ffmpeg -version` должен работать);
-- Node.js 20+ — только чтобы собрать дашборд;
-- ~1 ГБ на модели, которые скачаются при первом запуске;
-- Syncthing — тот же, что на телефоне.
+- [ffmpeg](https://ffmpeg.org/) on `PATH` (`ffmpeg -version` must work);
+- Node.js 20+ — only to build the dashboard;
+- ~1 GB for models, downloaded on first use;
+- Syncthing, the same one as on the phone.
 
-## Установка
+## Install
 
 ```bash
 git clone https://github.com/aa-blinov/speech-diary.git
@@ -19,78 +19,79 @@ venv\Scripts\activate            # Linux/macOS: source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Модели `onnx-asr` скачивает сам при первом распознавании. Отдельно нужен только
-голосовой профиль:
+`onnx-asr` downloads ASR models itself on first recognition. Only the voice
+model needs to be fetched by hand:
 
 ```bash
-# положить campplus.onnx в pc/models/
-# скачать: https://github.com/k2-fsa/sherpa-onnx/releases (3dspeaker_speech_campplus_sv_zh-cn_16k-common)
+# put campplus.onnx into pc/models/
+# source: https://github.com/k2-fsa/sherpa-onnx/releases
+#         (3dspeaker_speech_campplus_sv_zh-cn_16k-common)
 ```
 
-Без этой модели всё работает, кроме отметки «это я»: `sim` будет пустым.
+Without it everything works except the voice mark: `sim` stays empty.
 
-## Настройка
+## Configuration
 
 ```bash
 cp config.example.json config.local.json
 ```
 
-Минимум, что стоит проверить:
+At minimum check:
 
-- `audio` — куда Syncthing складывает куски с телефона;
-- `transcripts` — куда писать расшифровки;
-- `serial` — серийник телефона (`adb devices`), если подключено несколько;
-- `syncthing_config` и `phone_id` — для индикатора «синхронизировано» в шапке.
-  `phone_id` виден в Syncthing в свойствах телефона.
+- `audio` — where Syncthing delivers chunks;
+- `transcripts` — where transcripts go;
+- `serial` — phone serial from `adb devices`, if several are attached;
+- `syncthing_config` and `phone_id` — for the "synced" indicator in the header.
+  The phone's ID is visible in Syncthing under device properties.
 
-Пути можно не писать: по умолчанию всё лежит рядом с кодом
+Paths are optional: by default everything lives next to the code
 (`pc/audio/rec`, `pc/transcripts`, ...).
 
-## Первый запуск
+## First run
 
 ```bash
-# забрать куски с телефона по кабелю и расшифровать
+# pull chunks over USB and transcribe
 python pipeline.py --pull
 ```
 
-Через несколько минут в `transcripts/` появится файл дня. Проверить:
+After a few minutes a day file appears in `transcripts/`. Check it:
 
 ```bash
-python report.py             # сводка за сегодня
-python report.py 2026-12-14  # за конкретный день
+python report.py             # today
+python report.py 2026-12-14  # a specific day
 ```
 
-## Дашборд
+## Dashboard
 
 ```bash
 cd ui
 npm install
-npm run build          # соберёт ui/build
+npm run build          # writes ui/build
 cd ..
 
 python web.py --port 8090
 ```
 
-Открыть `http://127.0.0.1:8090/`. С телефона — `http://<ip-компьютера>:8090/`,
-если разрешён входящий трафик на порт (брандмауэр Windows спросит при первом
-запуске).
+Open `http://127.0.0.1:8090/`. From the phone use
+`http://<computer-ip>:8090/` if the firewall allows inbound traffic on the port
+(Windows asks on first launch).
 
-Для разработки интерфейса: `npm run dev` в `ui/` — Vite проксирует `/api` и
-`/audio` на `127.0.0.1:8090`.
+For UI work: `npm run dev` in `ui/` — Vite proxies `/api` and `/audio` to
+`127.0.0.1:8090`.
 
-## Автоматизация
+## Automation
 
 ### Windows
 
-Пайплайн каждые 10 минут:
+Pipeline every 10 minutes:
 
 ```bat
 schtasks /create /tn "ASR Pipeline" /tr "C:\speech-diary\pc\run_pipeline.bat" /sc minute /mo 10 /f
 ```
 
-Дашборд при входе — положить ярлык на `windows/start-dashboard.vbs` в
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`. Путь внутри `.vbs`
-поправить на свой.
+Dashboard at logon: put a shortcut to `windows/start-dashboard.vbs` into
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`, and fix the path
+inside the `.vbs`.
 
 ### Linux / macOS
 
@@ -98,24 +99,23 @@ schtasks /create /tn "ASR Pipeline" /tr "C:\speech-diary\pc\run_pipeline.bat" /s
 */10 * * * * cd /opt/speech-diary/pc && ./venv/bin/python pipeline.py >> pipeline.log 2>&1
 ```
 
-Дашборд — systemd-юнит на `web.py --port 8090` с `Restart=always`.
+Dashboard: a systemd unit running `web.py --port 8090` with `Restart=always`.
 
-## Как это работает по шагам
+## What happens step by step
 
-1. Куски приезжают в `audio/rec` от Syncthing.
-2. `pipeline.py` берёт файлы, которые не менялись последние 2 минуты (чтобы не
-   схватить недоехавший кусок), и которых нет в `state.json`.
-3. Каждый кусок: ffmpeg → WAV 16 кГц моно → Silero VAD → GigaAM v4 e2e RNNT.
-4. Сегменты пишутся в `transcripts/YYYY-MM-DD.jsonl`; если есть голосовой
-   профиль — с `sim`.
-5. `state.json` запоминает обработанные файлы, поэтому повторный запуск ничего
-   не дублирует.
+1. Chunks arrive in `audio/rec` from Syncthing.
+2. `pipeline.py` takes files not modified for the last 2 minutes (so it never
+   grabs a half-delivered chunk) and not listed in `state.json`.
+3. Each chunk: ffmpeg → 16 kHz mono WAV → Silero VAD → GigaAM v4 e2e RNNT.
+4. Segments are appended to `transcripts/YYYY-MM-DD.jsonl`, with `sim` when a
+   voice profile exists.
+5. `state.json` remembers processed files, so reruns do not duplicate rows.
 
-Флаг `--all` перегоняет всё заново: чистит файлы расшифровок и `state.json`.
-Полезно после смены модели.
+`--all` reprocesses everything: it clears day files and `state.json`. Useful
+after switching models.
 
-## Сколько это ест
+## Cost
 
-- 5-минутный кусок: ~2 МБ opus, расшифровка 5–30 секунд на CPU (int8, RNNT);
-- сутки записи: ~600 МБ аудио (48 кбит/с);
-- RAM: около 1 ГБ на процесс распознавания.
+- A 5-minute chunk: ~2 MB opus, 5–30 seconds to transcribe on CPU (int8, RNNT);
+- a full day: ~600 MB of audio at 48 kbit/s;
+- RAM: about 1 GB while recognising.

@@ -1,56 +1,70 @@
-# Голосовой профиль
+# Voice profile
 
-Зачем: телефон пишет не только ваш голос. Телевизор, разговоры рядом, коллеги —
-всё попадает в расшифровку. Профиль позволяет отделить свой голос от чужого.
+Why: the phone records more than your voice. A TV, a conversation nearby, a
+colleague at the next desk — all of it lands in the transcript. The profile
+separates your voice from everyone else's.
 
-## Как отметить свои фразы
+## Marking your phrases
 
-1. Открыть дашборд на телефоне или компьютере.
-2. Найти фразу, которую точно сказали вы.
-3. Нажать «это я» справа от фразы.
+1. Open the dashboard on the phone or the computer.
+2. Find a phrase you definitely said.
+3. Press "это я" ("this is me") to the right of the phrase.
 
-Достаточно двух-трёх фраз общей длиной от пары секунд. После каждой отметки
-профиль пересчитывается, и у строк появляется число — близость к профилю.
+Two or three phrases of a couple of seconds are enough. After each mark the
+profile is recalculated and rows start showing a number — similarity to the
+profile.
 
-## Как это работает
+## How it works
 
-- CAM++ (модель `campplus.onnx` через sherpa-onnx) считает для каждого сегмента
-  вектор-эмбеддинг 192 числа.
-- Отметка усредняет вектор фразы с текущим профилем и нормирует результат:
+- CAM++ (`campplus.onnx` via sherpa-onnx) turns each segment into a 192-number
+  embedding.
+- A mark averages the phrase vector into the profile and normalises it:
   `profile = normalize(profile + embedding)`.
-- `sim` в JSONL — косинус между профилем и эмбеддингом сегмента: 0 — совсем
-  другой голос, 1 — тот же.
+- `sim` in the JSONL is the cosine between profile and segment: 0 is a different
+  voice, 1 is the same one.
 
-Профиль лежит в `voice_profile.npy` — это усреднённый вектор, а не запись
-голоса: восстановить из него речь нельзя.
+The profile lives in `voice_profile.npy` — an averaged vector, not a recording.
+Speech cannot be reconstructed from it.
 
-## Порог
+## Scores appear retroactively
 
-Ползунок «порог» и переключатель «только мой голос»:
+The pipeline only writes `sim` for phrases transcribed after the profile exists.
+Enrolling therefore starts `rerate.py`, which walks every transcript file,
+decodes each chunk once and rewrites the rows with fresh scores. A day of speech
+takes about 30 seconds; the dashboard shows "считаю близость 120/475" while it
+runs.
 
-- 0.45 — мягко, ловит свои фразы, но пропускает похожие голоса;
-- 0.55–0.65 — обычный режим для тихой комнаты;
-- 0.7+ — только уверенные совпадения.
+You can also run it by hand:
 
-Порог не влияет на расшифровку, только на отображение.
+```bash
+python rerate.py
+```
 
-## Если профиль получился плохим
+## Threshold
 
-Признак: свои фразы дают 0.2–0.3, а чужие 0.7+. Значит в профиль попал не тот
-голос (например, телевизор).
+The "threshold" slider and the "my voice only" switch:
+
+- 0.45 — soft; keeps your phrases, may let similar voices through;
+- 0.55–0.65 — the usual setting in a quiet room;
+- 0.7+ — only confident matches.
+
+The threshold affects display only, never transcription.
+
+## If the profile went bad
+
+Symptom: your own phrases score 0.2–0.3 while other voices score 0.7+. That
+means a wrong voice got into the profile (a TV, for instance).
 
 ```bash
 rm pc/voice_profile.npy
+python rerate.py     # optional: clears the old scores
 ```
 
-Отметить заново 2–3 фразы, где вы уверены в своём голосе. Расшифровки при этом
-не трогаются, `sim` просто исчезнет до новой отметки.
+Then mark two or three phrases you are sure about. Transcripts are untouched.
 
-## Ограничения
+## Limits
 
-- Профиль один: несколько человек в одной комнате он не разделит.
-- Короткие фразы («да», «угу») дают нестабильную близость — на них не стоит
-  ориентироваться.
-- Чужой голос, похожий по тембру, может проходить порог.
-- Модель обучена на 16 кГц; на записи с сильным шумом эмбеддинг шумит вместе
-  со звуком.
+- One profile: it cannot separate several people in one room.
+- Very short phrases ("да", "угу") give unstable scores — do not judge by them.
+- A different voice with a similar timbre may pass the threshold.
+- The model expects 16 kHz; in heavy noise the embedding is noisy too.

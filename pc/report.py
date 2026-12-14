@@ -1,4 +1,4 @@
-"""Дневная сводка по транскриптам: сколько говорил, когда, о чём (частотные слова)."""
+"""Daily summary from transcripts: how long, when, and about what (word frequency)."""
 import argparse
 import collections
 import datetime as dt
@@ -26,12 +26,12 @@ def main():
 
     path = os.path.join(OUT, args.date + ".jsonl")
     if not os.path.exists(path):
-        print("нет данных за", args.date)
+        print("no data for", args.date)
         return
 
     rows = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
     if not rows:
-        print("пусто")
+        print("empty")
         return
 
     segs = []
@@ -61,19 +61,19 @@ def main():
             gaps.append((a[1], b[0], d))
 
     print(f"# {args.date}")
-    print(f"Речь: {total/3600:.2f} ч, сегментов {len(segs)}, окно {first:%H:%M}–{last:%H:%M}")
-    print("\nПо часам (минуты речи):")
+    print(f"Speech: {total/3600:.2f} h, {len(segs)} segments, window {first:%H:%M}-{last:%H:%M}")
+    print("\nPer hour (minutes of speech):")
     for h in range(24):
         if per_hour.get(h):
             bar = "#" * int(per_hour[h] / 60)
             print(f"  {h:02d}:00  {per_hour[h]/60:5.1f}  {bar}")
-    print("\nЧастые слова:")
+    print("\nFrequent words:")
     for w, c in words.most_common(25):
         print(f"  {c:4d}  {w}")
     if gaps:
-        print("\nПаузы больше 10 минут:")
+        print("\nPauses over 10 minutes:")
         for a, b, d in gaps[:20]:
-            print(f"  {a:%H:%M}–{b:%H:%M}  {d/60:.0f} мин")
+            print(f"  {a:%H:%M}-{b:%H:%M}  {d/60:.0f} min")
 
 
 if __name__ == "__main__":

@@ -1,15 +1,14 @@
-"""Настройки путей и телефона.
+"""Paths and phone settings.
 
-Значения берутся из переменных окружения `ASR_*` или из `config.local.json`
-рядом с этим файлом (этот файл в .gitignore, в репозиторий не попадает).
-По умолчанию всё лежит рядом с кодом:
+Values come from `ASR_*` environment variables or from `config.local.json`
+next to this file (git-ignored). By default everything lives next to the code:
 
     <ASR_HOME>/
-        pipeline.py  web.py  speaker.py  report.py
-        audio/rec/          # сюда Syncthing складывает куски с телефона
+        pipeline.py  web.py  speaker.py  report.py  rerate.py
+        audio/rec/          # chunks delivered by Syncthing
         transcripts/        # YYYY-MM-DD.jsonl
         models/             # campplus.onnx
-        ui/build/           # собранный дашборд
+        ui/build/           # compiled dashboard
 """
 import json
 import os
@@ -30,7 +29,7 @@ _CFG = _file_cfg()
 
 
 def opt(name, default=None):
-    """Сначала переменная окружения ASR_<NAME>, потом config.local.json, потом default."""
+    """Env var ASR_<NAME> first, then config.local.json, then the default."""
     env = os.environ.get("ASR_" + name.upper())
     if env:
         return env
@@ -63,5 +62,5 @@ ASR_QUANT = opt("asr_quant", "int8")
 
 
 def adb_args():
-    """Команда adb с серийником, если он задан."""
+    """adb command line, with the serial when one is configured."""
     return [ADB, "-s", SERIAL] if SERIAL else [ADB]

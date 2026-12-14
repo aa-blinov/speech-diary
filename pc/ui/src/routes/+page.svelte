@@ -14,6 +14,7 @@
 		phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null };
 		pipeline: { done: number; pending: number; lastRun: number | null; tail: string[] };
 		diskFreeGB: number | null;
+		rating?: { running: boolean; done: number; total: number; at: number } | null;
 	};
 
 	let st = $state<State | null>(null);
@@ -124,7 +125,7 @@
 				</div>
 			</div>
 
-			<!-- условия: одна строка вместо россыпи статусов -->
+<!-- one conditions line instead of a row of badges -->
 			<div class="conds flex flex-wrap items-center gap-x-4 gap-y-1 pb-3 text-[12px] text-[#bcb6a6] sm:gap-x-0">
 				<span>
 					<span
@@ -158,9 +159,9 @@
 	{/if}
 
 	<main class="mx-auto grid max-w-6xl gap-8 px-4 py-5 sm:px-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-10">
-		<!-- лента -->
+<!-- feed -->
 		<section class="min-w-0">
-			<!-- последняя фраза на всю ширину -->
+<!-- latest phrase, full width -->
 			{#if nowItem}
 				<div class="border-b border-[#26313a] pb-4">
 					<div class="flex items-center gap-3">
@@ -189,7 +190,7 @@
 				</div>
 			{/if}
 
-			<!-- фильтры -->
+<!-- filters -->
 			<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#26313a] py-2.5">
 				<label class="flex cursor-pointer items-center gap-2 text-[12px] text-[#bcb6a6]">
 					<Switch.Root
@@ -217,11 +218,17 @@
 				</label>
 
 				<span class="text-[11px] sm:ml-auto {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'}">
-					{st?.profile ? 'профиль голоса есть' : 'профиль не задан'}
+					{#if st?.rating?.running}
+						считаю близость {st.rating.done}/{st.rating.total}
+					{:else if st?.profile}
+						профиль голоса есть
+					{:else}
+						профиль не задан
+					{/if}
 				</span>
 			</div>
 
-			<!-- строки -->
+<!-- rows -->
 			{#if feed.length === 0}
 				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">
 					{onlyMe
@@ -258,7 +265,7 @@
 			{/if}
 		</section>
 
-		<!-- сводка дня -->
+<!-- day summary -->
 		<aside class="min-w-0 border-t border-[#26313a] pt-5 lg:sticky lg:top-[92px] lg:self-start lg:border-0 lg:pt-0">
 			<dl class="grid grid-cols-2 gap-x-4 gap-y-3 text-[12px] lg:grid-cols-1">
 				<div>
@@ -271,7 +278,7 @@
 				</div>
 			</dl>
 
-			<!-- линейка суток -->
+<!-- 24-hour ruler -->
 			<div class="mt-6">
 				<div class="mb-2 flex items-baseline justify-between text-[11px] text-[#bcb6a6]">
 					<span>активность</span>
@@ -291,7 +298,7 @@
 				</div>
 			</div>
 
-			<!-- журнал пайплайна -->
+<!-- pipeline log -->
 			<details class="mt-6 text-[11px] text-[#bcb6a6]">
 				<summary class="cursor-pointer select-none hover:text-[#bcb6a6]">журнал обработки</summary>
 				<pre class="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono leading-relaxed text-[#8a8576]">{(st?.pipeline.tail ?? []).join('\n')}</pre>
@@ -305,7 +312,7 @@
 </div>
 
 <style>
-	/* разделители держатся вместе со своей подписью и не висят в конце строки */
+/* separators stay attached to their label and never trail a line */
 	.conds > span {
 		display: inline-flex;
 		align-items: center;

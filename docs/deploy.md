@@ -1,28 +1,29 @@
-# Как разложить на диске
+# Layout on disk
 
-Репозиторий — это код. Данные и окружение лежат отдельно и в git не попадают.
+The repository is code. Data and environment live outside it and never enter
+git.
 
-## Раскладка
+## Layout
 
 ```
-speech-diary/            ← git: код
+speech-diary/            ← git: code
   pc/
-    config.local.json    ← личные настройки, в git не идёт
-    venv/                ← python-окружение, в git не идёт
-    ui/build/            ← собранный дашборд, в git не идёт
+    config.local.json    ← personal settings, not in git
+    venv/                ← python environment, not in git
+    ui/build/            ← built dashboard, not in git
 
-D:\asr\                  ← данные, вне репозитория
-  audio/rec/             ← куски с телефона (Syncthing)
+D:\asr\                  ← data, outside the repository
+  audio/rec/             ← chunks from the phone (Syncthing)
   transcripts/           ← YYYY-MM-DD.jsonl
   models/                ← campplus.onnx
   state.json
   voice_profile.npy
 ```
 
-Можно и всё вместе — данные рядом с кодом (`pc/audio/rec`, `pc/transcripts`):
-тогда `config.local.json` не нужен совсем, пути по умолчанию совпадут.
+Everything can also live next to the code (`pc/audio/rec`, `pc/transcripts`):
+then `config.local.json` is unnecessary, the defaults match.
 
-## Разнести код и данные
+## Separate code and data
 
 `pc/config.local.json`:
 
@@ -37,56 +38,54 @@ D:\asr\                  ← данные, вне репозитория
   "phone_offset": "D:\\asr\\phone_offset.txt",
   "pipeline_log": "D:\\asr\\pipeline.log",
   "ui_build": "D:\\asr\\ui\\build",
-  "serial": "СЕРИЙНИК",
+  "serial": "SERIAL",
   "adb": "C:\\Android\\platform-tools\\adb.exe",
   "syncthing_config": "D:\\syncthing\\config\\config.xml",
-  "phone_id": "ID-ТЕЛЕФОНА-В-SYNCTHING"
+  "phone_id": "PHONE-DEVICE-ID"
 }
 ```
 
-Любой ключ можно заменить переменной окружения: `ASR_ROOT`, `ASR_AUDIO`,
+Any key can be replaced by an environment variable: `ASR_ROOT`, `ASR_AUDIO`,
 `ASR_TRANSCRIPTS`, `ASR_SERIAL`, `ASR_ADB`, `ASR_SYNCTHING_CONFIG`,
-`ASR_PHONE_ID`, `ASR_UI_BUILD`, `ASR_ASR_MODEL` и так далее.
+`ASR_PHONE_ID`, `ASR_UI_BUILD`, `ASR_ASR_MODEL`, and so on.
 
-## Обновление
+## Updating
 
 ```bash
 cd speech-diary
 git pull
 cd pc
-pip install -r requirements.txt      # если менялись зависимости
+pip install -r requirements.txt      # if dependencies changed
 cd ui && npm install && npm run build && cd ..
 ```
 
-Перезапустить `web.py`. Пайплайн подхватит новый код на следующем запуске по
-расписанию.
+Restart `web.py`. The pipeline picks up new code on its next scheduled run.
 
-После смены модели расшифровки стоит перегнать:
+After switching models, reprocess the archive:
 
 ```bash
 python pipeline.py --all
 ```
 
-## Перенос на другую машину
+## Moving to another machine
 
-1. Клонировать репозиторий.
-2. Скопировать `config.local.json`, каталоги `audio/`, `transcripts/`, `models/`,
+1. Clone the repository.
+2. Copy `config.local.json`, plus `audio/`, `transcripts/`, `models/`,
    `state.json`, `voice_profile.npy`.
 3. `pip install -r requirements.txt`, `npm ci && npm run build`.
-4. Заново подключить Syncthing (ID устройства меняется) и поправить
-   `phone_id`.
+4. Reconnect Syncthing (device IDs change) and fix `phone_id`.
 
-## Что складывать в git не нужно
+## What must never be committed
 
 `pc/audio`, `pc/transcripts`, `pc/models`, `pc/state.json`,
 `pc/voice_profile.npy`, `pc/config.local.json`, `pc/*.log`, `pc/venv`,
-`pc/ui/node_modules`, `pc/ui/build` — всё это в `.gitignore`.
+`pc/ui/node_modules`, `pc/ui/build` — all of it is in `.gitignore`.
 
-Проверить, что ничего лишнего не уходит:
+Verify before pushing:
 
 ```bash
 git status --short
 git ls-files | grep -E 'jsonl|opus|npy|config.local'
 ```
 
-Вторая команда должна быть пустой.
+The second command must print nothing.

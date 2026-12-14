@@ -1,90 +1,91 @@
-# Если что-то не работает
+# Troubleshooting
 
-## На дашборде «не на связи»
+## The dashboard says "offline"
 
-Проверить по порядку:
+Check in order:
 
-1. Телефон вообще пишет:
+1. Is the phone recording at all?
    ```bash
    adb shell 'ls -la /sdcard/rec_tmp/'
    adb shell 'cat /sdcard/rec/status.json'
    ```
-   Файл куска должен расти, `ts` в статусе — быть свежим.
-2. Запись не убита системой:
+   The chunk file must grow and `ts` must be recent.
+2. Is the loop still alive?
    ```bash
    adb shell 'pgrep -af rec.sh'
    ```
-   Если пусто — `bash ~/rec.sh` в Termux.
-3. Кабель и adb:
+   If empty, run `bash ~/rec.sh` in Termux.
+3. Cable and adb:
    ```bash
    adb devices
    ```
-   Если устройства нет — статус пойдёт через Syncthing, но с задержкой до
-   минуты; это нормально, просто порог «жив» шире.
+   Without a device the status falls back to Syncthing and lags up to a minute —
+   that is expected, the "alive" threshold simply widens.
 4. Syncthing:
    ```bash
-   curl -s -H "X-API-Key: <ключ>" http://127.0.0.1:8384/rest/system/connections
+   curl -s -H "X-API-Key: <key>" http://127.0.0.1:8384/rest/system/connections
    ```
 
-## Куски не приезжают на компьютер
+## Chunks never reach the computer
 
-- На телефоне папка `/sdcard/rec` должна быть в режиме **Send Only**, на
-  компьютере — **Receive Only**. Два send-only не синхронизируются.
-- Проверить, что Termux не убит: `pgrep -af syncthing`.
-- В Syncthing посмотреть «Out of Sync Items»: если файл помечен как локально
-  изменённый на receive-only стороне, нажать «Revert Local Changes».
+- `/sdcard/rec` must be **Send Only** on the phone and **Receive Only** on the
+  computer. Two send-only folders never sync.
+- Make sure Termux was not killed: `pgrep -af syncthing`.
+- In Syncthing, look at "Out of Sync Items". If a file is marked as locally
+  changed on the receive-only side, press "Revert Local Changes".
 
-## В ленте пусто, хотя файлы есть
+## The feed is empty although files exist
 
 ```bash
 python pipeline.py --pull
 python report.py
 ```
 
-Если `state.json` считает файл обработанным, а строк нет — файл был тишиной.
-Перегнать конкретный день заново:
+If `state.json` considers a file processed but there are no rows, the chunk was
+silence. To reprocess a day:
 
 ```bash
 python pipeline.py --all
 ```
 
-## Расшифровка бессмысленная
+## The transcript is nonsense
 
-- Проверить уровень записи: `ffmpeg -i chunk.opus -af volumedetect -f null -`.
-  Пик около −30 дБ — микрофон слишком далеко; качество упадёт у любой модели.
-- Телефон в кармане даёт глухой звук; лучше на столе или на подставке.
-- Телевизор и разговоры рядом модель не отличает — нужен голосовой профиль.
-- Проверить, что скачалась именно `gigaam-v4-e2e-rnnt` (см. `config.py`,
-  ключ `asr_model`).
+- Check the level: `ffmpeg -i chunk.opus -af volumedetect -f null -`. A peak
+  around −30 dB means the microphone is too far; every model degrades there.
+- A phone in a pocket sounds muffled; keep it on the desk or on a stand.
+- A TV or a conversation nearby is not separated by the model — that is what the
+  voice profile is for.
+- Make sure the model really is `gigaam-v4-e2e-rnnt` (see `config.py`,
+  `asr_model`).
 
-## «пишет» показывается, а новых фраз нет
+## "Recording" is shown but no new phrases appear
 
-Это нормально: кусок закрывается раз в 5 минут, плюс пайплайн запускается по
-расписанию. Задержка между сказанным и появлением в ленте — до 7–8 минут.
-Ускорить: запустить `python pipeline.py` вручную.
+Expected: a chunk closes every 5 minutes and the pipeline runs on a schedule.
+The delay between saying something and seeing it is up to 7–8 minutes. To hurry:
+run `python pipeline.py` by hand.
 
-## Дашборд не открывается с телефона
+## The dashboard does not open from the phone
 
-- Порт 8090 должен быть разрешён в брандмауэре компьютера.
-- Компьютер и телефон должны быть в одной сети.
-- `python web.py --port 8090` должен слушать `0.0.0.0`, а не только localhost.
+- Port 8090 must be allowed through the computer's firewall.
+- Both devices must be on the same network.
+- `python web.py --port 8090` must listen on `0.0.0.0`, not only localhost.
 
-## Запись рвётся после блокировки экрана
+## Recording stops when the screen locks
 
-Android убивает фоновые процессы. Нужно:
+Android kills background processes. You need:
 
-- Termux → Батарея → «Без ограничений»;
-- `termux-wake-lock` (уже вызывается в `rec.sh`);
-- отключить оптимизацию для Termux в настройках разработчика, если есть.
+- Termux → Battery → "Unrestricted";
+- `termux-wake-lock` (already called by `rec.sh`);
+- disable battery optimisation for Termux in developer settings if available.
 
-## Конфликтные копии в папке с аудио
+## Conflict copies in the audio folder
 
-Файлы вида `....sync-conflict-....opus` появляются, когда один и тот же файл
-успел измениться с двух сторон. Наша схема этого не допускает (файл попадает в
-`rec` только целым), но если такое случилось — удалить конфликтную копию:
-оригинал уже на месте, а расшифровка идёт по имени `YYYYMMDD-HHMMSS.opus`.
+Files like `....sync-conflict-....opus` appear when the same file changed on both
+sides. The scheme here prevents it (a chunk enters `rec` only when complete). If
+it still happens, delete the conflict copy: the original is in place, and
+transcription only looks at `YYYYMMDD-HHMMSS.opus` names.
 
-## Сбросить всё и начать заново
+## Start over
 
 ```bash
 rm pc/state.json
@@ -92,4 +93,4 @@ rm pc/transcripts/*.jsonl
 python pipeline.py --all
 ```
 
-Аудио и профиль при этом остаются.
+Audio and the voice profile stay.

@@ -1,4 +1,4 @@
-"""Голосовой профиль: эмбеддинги CAM++ и косинусная близость."""
+"""Voice profile: CAM++ embeddings and cosine similarity."""
 import os
 
 import numpy as np
@@ -21,8 +21,8 @@ def extractor():
 
 
 def embed(samples):
-    """samples: float32 numpy, 16 kHz, [-1,1]. Возвращает нормированный вектор или None."""
-    if samples is None or len(samples) < 8000:  # меньше 0.5 c — ненадёжно
+    """samples: float32 numpy, 16 kHz, [-1,1]. Returns a normalised vector or None."""
+    if samples is None or len(samples) < 8000:  # under 0.5 s: unreliable
         return None
     ext = extractor()
     s = ext.create_stream()

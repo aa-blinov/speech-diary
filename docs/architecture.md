@@ -1,38 +1,38 @@
-# Архитектура
+# Architecture
 
-## Поток данных
+## Data flow
 
 ```
-/sdcard/rec_tmp/<TS>.opus     пишется сейчас
-        │ закрыли кусок
+/sdcard/rec_tmp/<TS>.opus     being recorded
+        │ closed
         ▼
-/sdcard/rec/<TS>.opus         целый файл ──Syncthing──▶ pc/audio/rec/<TS>.opus
-/sdcard/rec/status.json       heartbeat ────────────────▶ читается по adb или из синка
+/sdcard/rec/<TS>.opus         complete file ──Syncthing──▶ pc/audio/rec/<TS>.opus
+/sdcard/rec/status.json       heartbeat ──────────────────▶ read over adb or from sync
                                                               │
-                                                    pc/pipeline.py (каждые 10 мин)
+                                                    pc/pipeline.py (every 10 min)
                                                               │
                                                     pc/transcripts/YYYY-MM-DD.jsonl
                                                               │
                                                     pc/web.py :8090 → Svelte UI
 ```
 
-Имя файла — время начала куска в поясе телефона: `20261214-141230.opus`.
+The file name is the chunk start time in the phone's timezone:
+`20261214-141230.opus`.
 
-## Почему два каталога на телефоне
+## Why two directories on the phone
 
-`termux-microphone-record` пишет файл постепенно, и Syncthing на другом конце
-может начать синхронизацию недописанного файла, а потом получить его же
-изменённым — так рождаются конфликтные копии и битые записи. Поэтому кусок
-сначала живёт в `rec_tmp`, а в `rec` попадает только после закрытия, одним
-`mv`. В синхронизируемой папке файлы не меняются никогда.
+`termux-microphone-record` writes a file progressively, and Syncthing on the
+other side can start syncing a half-written file, then receive it again after it
+changed — that is how conflict copies and broken recordings appear. So a chunk
+lives in `rec_tmp` and reaches `rec` only after it is closed, with a single
+`mv`. Files in the shared directory never change.
 
-Если скрипт перезапустили посреди куска, при старте `rec.sh` подбирает
-оставшиеся файлы из `rec_tmp`: если файл с таким именем уже есть — остаётся
-более полный.
+If the script is restarted mid-chunk, `rec.sh` picks up leftovers from `rec_tmp`
+at startup; when a file with the same name already exists, the larger one wins.
 
-## Хранилище расшифровок
+## Transcript storage
 
-Один JSONL на день, по строке на сегмент:
+One JSONL per day, one line per segment:
 
 ```json
 {"file":"20261214-141230.opus","start":"2026-12-14T14:12:58.000",
@@ -40,67 +40,74 @@
  "sim":0.61}
 ```
 
-- `start`/`end` — в поясе телефона (наивное локальное время), потому что кусок
-  записан по часам телефона;
-- `sim` — косинусная близость к голосовому профилю, если профиль есть.
+- `start`/`end` are in the phone's timezone (naive local time), because the
+  chunk is stamped by the phone clock;
+- `sim` is the cosine similarity to the voice profile, present only when a
+  profile exists at transcription time.
 
-День определяется по времени начала куска, поэтому ночные записи не
-размазываются по двум датам.
+The day is decided by the chunk start time, so a night recording does not get
+split across two dates.
 
-## Часовые пояса
+## Timezones
 
-Телефон и компьютер могут стоять в разных поясах. Сервер хранит время в поясе
-телефона и отдаёт клиенту сдвиг:
+The phone and the computer may live in different timezones. The server keeps
+times in the phone's zone and applies an offset for the client:
 
-- браузер присылает `?tz=<минуты от UTC>`;
-- `web.py` сдвигает метки на `tz − пояс телефона`;
-- пояс телефона `pipeline.py` обновляет сам через `adb shell date +%z` (файл
-  `phone_offset.txt`).
+- the browser sends `?tz=<minutes from UTC>`;
+- `web.py` shifts timestamps by `tz − phone offset`;
+- `pipeline.py` refreshes the phone offset itself through
+  `adb shell date +%z` (stored in `phone_offset.txt`).
 
-Поэтому на телефоне и на компьютере одна и та же фраза показывается в своём
-местном времени.
+The same phrase therefore shows local time on both devices.
 
-Для отметки «это я» в API уходят не сдвинутые метки, а смещения `a`/`b` внутри
-файла: иначе при другом поясе из куска вырезался бы не тот фрагмент.
+For enrollment the API receives `a`/`b` offsets inside the file, not shifted
+timestamps: otherwise a client in another timezone would cut the wrong fragment.
 
 ## Heartbeat
 
-`rec.sh` раз в 10 секунд перезаписывает `status.json`:
+`rec.sh` rewrites `status.json` every 10 seconds:
 
 ```json
 {"ts":1797235861,"chunk":"20261214-141230"}
 ```
 
-`web.py` читает его двумя путями:
+`web.py` reads it through two paths:
 
-1. **по adb** — задержка 2–9 с, статус «пишет» и заполнение текущего куска;
-2. **из синка** — если кабеля нет; тогда порог «жив» расширяется до 90 с,
-   потому что Syncthing доставляет файл с задержкой.
+1. **over adb** — 2–9 seconds old, drives "recording now" and the current chunk
+   progress;
+2. **from Syncthing** — when no cable is attached; the "alive" threshold widens
+   to 90 seconds because delivery lags.
 
-Если не работает ни то ни другое — «не на связи».
+If neither works, the page says "offline".
 
-## Распознавание
+## Transcription
 
-`onnx-asr` + `gigaam-v4-e2e-rnnt` (int8). VAD — Silero с параметрами
-`min_silence_duration_ms=450`, `speech_pad_ms=30`: тишина короче 450 мс не
-рубит фразу, поэтому модель получает целую реплику, а не два слова без
-контекста.
+`onnx-asr` with `gigaam-v4-e2e-rnnt` (int8). The VAD is Silero with
+`min_silence_duration_ms=450` and `speech_pad_ms=30`: pauses shorter than 450 ms
+do not split a phrase, so the model sees a whole utterance instead of two words
+without context.
 
-Сегменты без кириллицы, но с латиницей, отбрасываются: на шуме и телевизоре
-модель иногда выдаёт английские слова, которым в русском дневнике не место.
+Segments without Cyrillic but with Latin letters are dropped: on noise and TV
+the model sometimes emits English words that have no place in a Russian diary.
 
-## Голосовой профиль
+## Voice profile and recompute
 
-CAM++ (`campplus.onnx`, sherpa-onnx) считает эмбеддинг каждого сегмента.
-Кнопка «это я» усредняет вектор фразы с профилем и нормирует результат.
-Близость — косинус между профилем и эмбеддингом сегмента.
+CAM++ (`campplus.onnx`, sherpa-onnx) computes an embedding per segment. The
+"this is my voice" button averages the phrase vector into the profile and
+normalises it. Similarity is the cosine between profile and segment.
+
+The pipeline can only write `sim` for segments it transcribes *after* the
+profile exists. `rerate.py` fills in the rest: it walks every transcript file,
+decodes each chunk once, and rewrites rows with fresh scores. `web.py` starts it
+in a background process after each enrollment and exposes progress in the API
+(`rating`).
 
 ## API
 
-| Метод | Путь | Что делает |
+| Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/state?date=YYYY-MM-DD&tz=300` | состояние дня: лента, часы, статусы |
-| POST | `/api/enroll` | `{file, a, b}` — добавить фрагмент в профиль |
-| GET | `/audio/<file>.opus` | отдать исходный кусок |
+| GET | `/api/state?date=YYYY-MM-DD&tz=300` | day state: feed, hours, statuses |
+| POST | `/api/enroll` | `{file, a, b}` — add a fragment to the profile |
+| GET | `/audio/<file>.opus` | serve the original chunk |
 
-Статика дашборда раздаётся из `pc/ui/build`.
+Static dashboard files are served from `pc/ui/build`.

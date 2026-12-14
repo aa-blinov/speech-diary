@@ -1,16 +1,17 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Непрерывная запись с телефона кусками по 5 минут + heartbeat для дашборда.
+# Continuous recording in 5-minute chunks plus a heartbeat for the dashboard.
 #
-# Куда пишет:
-#   /sdcard/rec_tmp  — кусок, который пишется сейчас
-#   /sdcard/rec      — готовые куски (только целые файлы, чтобы Syncthing не рвал их)
-#   /sdcard/rec/status.json — отметка «жив, пишу кусок N» раз в 10 секунд
+# Locations:
+#   /sdcard/rec_tmp  — the chunk being recorded
+#   /sdcard/rec      — finished chunks (complete files only, so Syncthing never
+#                      sees a half-written recording)
+#   /sdcard/rec/status.json — "alive, recording chunk N", rewritten every 10 s
 #
-# Ставится в ~/rec.sh, копия в ~/.termux/boot/00-rec.sh для Termux:Boot.
+# Install as ~/rec.sh, with a copy at ~/.termux/boot/00-rec.sh for Termux:Boot.
 
 set -u
 
-CHUNK=300          # длина куска в секундах
+CHUNK=300          # chunk length in seconds
 OUT=/sdcard/rec
 TMP=/sdcard/rec_tmp
 HOME_DIR="$HOME"
@@ -18,19 +19,19 @@ HOME_DIR="$HOME"
 termux-wake-lock 2>/dev/null
 mkdir -p "$OUT" "$TMP"
 
-# Syncthing поднимаем сами, если он не запущен
+# Start Syncthing if it is not running
 if ! pgrep -f "syncthing serve" >/dev/null 2>&1; then
   nohup syncthing serve --home="$HOME_DIR/.config/syncthing" --no-browser >/dev/null 2>&1 &
 fi
 
-# Куски, оставшиеся от предыдущего запуска, возвращаем в дело, чтобы не потерялись
+# Recover chunks left over from a previous run instead of losing them
 for f in "$TMP"/*.opus; do
   [ -e "$f" ] || continue
   sz=$(stat -c '%s' "$f" 2>/dev/null || echo 0)
   if [ "$sz" -gt 10000 ]; then
     dst="$OUT/$(basename "$f")"
     if [ -e "$dst" ]; then
-      # такой кусок уже есть: оставляем более полный, второй убираем
+      # such a chunk already exists: keep the more complete one
       cur=$(stat -c '%s' "$dst" 2>/dev/null || echo 0)
       if [ "$sz" -gt "$cur" ]; then mv -f "$f" "$dst"; else rm -f "$f"; fi
     else
@@ -41,7 +42,7 @@ for f in "$TMP"/*.opus; do
   fi
 done
 
-# Heartbeat: дашборд читает его по adb (или из синка, если кабеля нет)
+# Heartbeat: the dashboard reads it over adb, or from Syncthing without a cable
 (
   while true; do
     CUR=$(cat "$HOME_DIR/cur_chunk" 2>/dev/null || echo "")
@@ -60,7 +61,7 @@ while true; do
   F="$TMP/${TS}.opus"
   termux-microphone-record -f "$F" -e opus -b 48 -l "$CHUNK" >/dev/null 2>&1
 
-  # даём микрофону выйти на режим и проверяем, что запись реально идёт
+  # let the microphone settle, then check that recording actually started
   sleep 15
   SZ=$(stat -c '%s' "$F" 2>/dev/null || echo 0)
   if [ "$SZ" -lt 5000 ]; then
@@ -72,7 +73,7 @@ while true; do
   fi
   fails=0
 
-  # ждём конца куска; рекордер останавливается сам на $CHUNK секунде
+  # wait for the recorder to stop itself at $CHUNK seconds
   sleep $((CHUNK - 15))
   termux-microphone-record -q >/dev/null 2>&1
   sleep 1
