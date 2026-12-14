@@ -238,7 +238,11 @@ def get_config():
 
 def save_config(cfg):
     norm = validate_config(cfg)
-    store.set_setting(SETTINGS_KEY, json.dumps(norm, ensure_ascii=False))
+    if norm == default_config():
+        # default structure follows future code updates instead of freezing a copy
+        store.delete_setting(SETTINGS_KEY)
+    else:
+        store.set_setting(SETTINGS_KEY, json.dumps(norm, ensure_ascii=False))
     return norm
 
 
