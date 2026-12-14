@@ -348,6 +348,15 @@ class AnswerFallbackTest(unittest.TestCase):
         self.assertEqual(res["sources"][0]["date"], "2026-12-14")
 
 
+class AudioAccessTest(unittest.TestCase):
+    def test_audio_only_for_today(self):
+        with mock.patch.object(web, "phone_today", return_value="2026-12-15"):
+            self.assertTrue(web.audio_is_today("20261215-090000.opus"))
+            self.assertFalse(web.audio_is_today("20261214-235959.opus"))
+            self.assertFalse(web.audio_is_today("bad.opus"))
+            self.assertFalse(web.audio_is_today(""))
+
+
 class DenoisePlanTest(unittest.TestCase):
     def test_modes_and_missing_model(self):
         with mock.patch.object(config, "DENOISE", "off"):

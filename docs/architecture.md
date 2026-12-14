@@ -179,7 +179,7 @@ unchanged so incremental builds remain anchored to the raw day.
 | POST | `/api/segment` | `{file, start, end, text?, hidden?}` — edit or hide one phrase under the pipeline lock |
 | GET | `/api/search?q=...&days=N&offset=0&limit=50` | word search with Russian endings (AND over words), optional last-N-days limit, newest first |
 | POST | `/api/ask` | `{q}` — answer a question from matching phrases and day summaries; returns `answer`, `sources`, `usedLlm` |
-| GET | `/audio/<file>.opus` | serve the original chunk, with HTTP Range (206) for seeking |
+| GET | `/audio/<file>.opus` | serve today's original chunk with HTTP Range (206) for seeking; any chunk not recorded today returns 404 |
 
 Every `date` is validated as `YYYY-MM-DD`; `tz` must be an integer in
 `-720..840`; unknown `/api/*` paths return JSON 404. When `access_token` is

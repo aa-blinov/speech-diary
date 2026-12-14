@@ -540,6 +540,7 @@
 						<Feed
 							bind:this={feed}
 							day={route.day}
+							{today}
 							q={route.q}
 							jump={jumpReq}
 							bind:onlyMe

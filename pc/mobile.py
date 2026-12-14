@@ -208,6 +208,7 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
   }
   function setDay(d) {
     if (!d) return;
+    stopAudio();
     S.date = d; S.feed = []; S.offset = 0; S.total = 0; S.lastSig = ''; S.editKey = null;
     renderDate();
     if (S.tab === 'feed') loadFeed(true);
@@ -260,6 +261,7 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
       if (!/[0-9A-Za-zА-Яа-яЁё]/.test(x.text || '')) continue;
       var me = x.sim != null && x.sim >= S.thr;
       var playing = S.playing === i;
+      var canPlay = !!(S.today && S.date === S.today);
       var key = x.t0;
       if (S.editKey === key) {
         html += '<div class="row" data-i="' + i + '"><div class="tm">' + esc(x.t) + '</div><div class="tx">' +
@@ -269,8 +271,10 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
           '<button class="btn ghost sm" data-act="cancelEdit" style="margin-right:6px">Отмена</button>' +
           '<button class="btn red sm" data-act="hide">' + (x.hidden ? 'Вернуть' : 'Скрыть') + '</button></div></div></div>';
       } else {
-        html += '<div class="row" data-i="' + i + '">' +
-          '<button class="tm' + (playing ? ' playing' : '') + '" type="button" data-act="play" aria-label="Прослушать">' + (playing ? ICON_PAUSE : ICON_PLAY) + '<span>' + esc(x.t) + '</span></button>' +
+        var tm = canPlay
+          ? '<button class="tm' + (playing ? ' playing' : '') + '" type="button" data-act="play" aria-label="Прослушать">' + (playing ? ICON_PAUSE : ICON_PLAY) + '<span>' + esc(x.t) + '</span></button>'
+          : '<div class="tm" title="Звук доступен только за сегодня">' + esc(x.t) + '</div>';
+        html += '<div class="row" data-i="' + i + '">' + tm +
           '<div class="tx' + (x.hidden ? ' hidden-tx' : '') + '">' + esc(x.text) + '</div>' +
           '<div class="sim' + (me ? ' me' : '') + '">' + (x.sim != null ? x.sim.toFixed(2) : '—') + '</div>' +
           '<div class="act"><div class="actline">' +
@@ -302,6 +306,7 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
   }
   function stopAudio() { if (S.audio) { try { S.audio.pause(); } catch (e) {} } S.audio = null; S.playing = null; }
   function playItem(i) {
+    if (!S.today || S.date !== S.today) return;
     var x = S.feed[i]; if (!x || x.a == null) return;
     if (S.playing === i) { stopAudio(); renderFeedList(); return; }
     stopAudio(); S.playing = i; renderFeedList();

@@ -163,11 +163,13 @@ cp config.example.json config.local.json
 | `s3_sync_hours` | minimum interval between automatic syncs (default 1 hour) |
 
 On the phone, `rec.sh` accepts `KEEP_DAYS` (default 30): chunks older than 30
-days are deleted from `/sdcard/rec`; Syncthing then removes them on the
-computer too, while transcripts, `diary.db` and search stay. Set
-`KEEP_DAYS=0` to keep every recording forever. Backups are made by the watcher
-once a day into `backups/diary-*.zip`: a consistent copy of `diary.db`, all
-transcript files and the voice vectors (audio is not included).
+days are really deleted from `/sdcard/rec` (prune runs after every finished
+chunk and every 5 minutes); Syncthing then deletes them on the computer too,
+while transcripts, `diary.db` and search stay. This was verified with an old
+test chunk: it synced to the PC and disappeared from both sides after pruning.
+Set `KEEP_DAYS=0` to keep every recording forever. Backups are made by the
+watcher once a day into `backups/diary-*.zip`: a consistent copy of `diary.db`,
+all transcript files and the voice vectors (audio is not included).
 
 ### Offsite backup and text export
 
@@ -243,10 +245,12 @@ One page per day, addressed as `#/YYYY-MM-DD`:
 - feed: the day's phrases, paged in both directions, with the voice filter;
   "это я" and "не я" marks stay visible on the row and are saved in the
   database, so a reload keeps them; clicking the same mark again removes it,
-  clicking the other one switches it. The time plays just that phrase from the
-  chunk (Range requests make seeking instant), the menu on the row edits the
-  text or hides the phrase from the feed, counts, search and insights (the
-  "скрытые" toggle shows hidden rows and lets you bring them back);
+  clicking the other one switches it. In today's day the time plays just that
+  phrase from the chunk (Range requests make seeking instant); for past days
+  the time is plain text without a play button, and `/audio/<file>` returns
+  404 for any chunk not recorded today. The menu on the row edits the text or
+  hides the phrase from the feed, counts, search and insights (the "скрытые"
+  toggle shows hidden rows and lets you bring them back);
 - insights panel (right on desktop, an "Итоги" tab on the phone):
   summary, topics as separate lines, tasks with checkboxes, promises,
   decisions, ideas, "необычное", the quote of the day, mood, extra groups

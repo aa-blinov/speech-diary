@@ -388,6 +388,11 @@ def phone_today():
         return dt.date.today().isoformat()
 
 
+def audio_is_today(name):
+    """Playback is allowed only for chunks recorded today (phone date)."""
+    return bool(NAME_RE.match(name or "")) and name[:8] == phone_today().replace("-", "")
+
+
 RERATE_STALE_SEC = 180
 _rerate_resume = {"at": 0.0}
 
@@ -1353,7 +1358,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/audio" or path.startswith("/audio/"):
             name = os.path.basename(urllib.parse.unquote(path[len("/audio/"):])) if path.startswith("/audio/") else ""
             p = os.path.join(AUDIO, name)
-            if not (NAME_RE.match(name) and os.path.isfile(p)):
+            if not (NAME_RE.match(name) and audio_is_today(name) and os.path.isfile(p)):
                 self.send_error(404)
                 return
             size = os.path.getsize(p)

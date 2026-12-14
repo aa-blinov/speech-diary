@@ -67,7 +67,7 @@ TOKEN=$(cat "$HOME_DIR/.diary_token" 2>/dev/null || echo "")
     printf '{"ts":%s,"chunk":"%s"}' "$(date +%s)" "$CUR" > "$TMP/status.json.tmp"
     mv -f "$TMP/status.json.tmp" "$OUT/status.json"
 
-    if [ $((tick % 360)) -eq 0 ]; then
+    if [ $((tick % 30)) -eq 0 ]; then
       prune_old
     fi
 
@@ -128,6 +128,7 @@ while true; do
   SZ=$(stat -c '%s' "$F" 2>/dev/null || echo 0)
   if [ "$SZ" -gt 10000 ]; then
     mv "$F" "$OUT/${TS}.opus"
+    prune_old
   else
     rm -f "$F"
   fi

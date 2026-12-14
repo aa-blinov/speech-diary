@@ -26,6 +26,7 @@
 
 	let {
 		day,
+		today = '',
 		q = '',
 		jump = null,
 		onlyMe = $bindable(false),
@@ -38,6 +39,7 @@
 		ongoday
 	}: {
 		day: string;
+		today?: string;
 		q?: string;
 		jump?: Jump | null;
 		onlyMe?: boolean;
@@ -80,6 +82,8 @@
 	const newest = $derived(start === 0 && items.length ? items[0].t + '|' + items[0].text : null);
 	const pendingNew = $derived(!!liveSig && !!newest && liveSig !== newest && liveSig !== dismissedSig);
 	const earlier = $derived([...dates].reverse().find((d) => d < day) ?? null);
+	// audio chunks are rotated daily: only today's phrases can be played
+	const canPlay = $derived(!!today && day === today);
 
 	async function fetchPage(params: Record<string, string>) {
 		const p = new URLSearchParams({ date: day, tz: String(tzMin()), ...params });
@@ -99,6 +103,7 @@
 
 	/** Play just this phrase inside its chunk; Range requests on /audio make seeking work. */
 	function play(x: Item, k: number) {
+		if (!canPlay) return;
 		if (playingKey === k) {
 			stopAudio();
 			return;
@@ -495,21 +500,30 @@
 						id="r-{k}"
 						class="flex items-start gap-2 py-2.5 transition-colors hover:bg-[#0d1216] sm:items-baseline sm:gap-4 sm:py-2 {focusKey === k ? 'bg-[#e2674c]/[0.07] shadow-[inset_2px_0_0_#e2674c]' : x.hidden ? '' : me ? 'bg-[#a9bb95]/[0.04]' : ''}"
 					>
-						<button
-							type="button"
-							onclick={() => play(x, k)}
-							disabled={x.a == null}
-							aria-label={playingKey === k ? 'Остановить фразу' : 'Прослушать фразу'}
-							title="Прослушать фразу"
-							class="flex shrink-0 items-center gap-1 rounded pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:cursor-default disabled:opacity-40 sm:w-[74px] sm:text-[12px] max-sm:min-h-7 {playingKey === k ? 'text-[#e2674c]' : ''}"
-						>
-							{#if playingKey === k}
-								<Pause size={11} aria-hidden="true" />
-							{:else}
-								<Play size={11} aria-hidden="true" />
-							{/if}
-							<span>{x.t}</span>
-						</button>
+						{#if canPlay}
+							<button
+								type="button"
+								onclick={() => play(x, k)}
+								disabled={x.a == null}
+								aria-label={playingKey === k ? 'Остановить фразу' : 'Прослушать фразу'}
+								title="Прослушать фразу"
+								class="flex shrink-0 items-center gap-1 rounded pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:cursor-default disabled:opacity-40 sm:w-[74px] sm:text-[12px] max-sm:min-h-7 {playingKey === k ? 'text-[#e2674c]' : ''}"
+							>
+								{#if playingKey === k}
+									<Pause size={11} aria-hidden="true" />
+								{:else}
+									<Play size={11} aria-hidden="true" />
+								{/if}
+								<span>{x.t}</span>
+							</button>
+						{:else}
+							<span
+								class="flex shrink-0 items-center pl-1 font-mono text-[11px] tabular-nums text-[#8a8576] sm:w-[74px] sm:text-[12px] max-sm:min-h-7"
+								title="Звук доступен только за сегодня"
+							>
+								<span>{x.t}</span>
+							</span>
+						{/if}
 
 						{#if editingKey === k}
 							<div class="min-w-0 flex-1">
