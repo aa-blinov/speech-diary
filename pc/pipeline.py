@@ -29,6 +29,7 @@ import numpy as np
 import backup
 import speaker
 import config
+import junk
 import voicecache
 
 LOCK = str(config.ROOT / "pipeline.lock")
@@ -250,6 +251,7 @@ def transcribe_chunk(name, src, model, vad):
         audio, sr = wav_samples(raw_wav)
 
     start = file_start(name)
+    rules = junk.learned_set()
     items = []
     for s in segs:
         text = clean_text(s.text)
@@ -264,6 +266,10 @@ def transcribe_chunk(name, src, model, vad):
         b = int(float(s.end) * sr)
         v = speaker.embed(audio[a:b])
         rec = {"file": name, "start": t0, "end": t1, "text": text}
+        if junk.is_junk(text, rules):
+            # keep the raw row for audit, but it is not shown/counted/exported
+            rec["hidden"] = True
+            rec["junk"] = "short"
         vec = v.tobytes() if v is not None else None
         items.append((rec, vec, voicecache.offsets(t0, t1, name)))
     return items
@@ -298,6 +304,12 @@ def worker_count(todo_len, configured=None):
         return 1
     auto = min(3, max(1, (os.cpu_count() or 2) // 4))
     return max(1, min(auto, todo_len))
+
+
+def ok_line(name, items):
+    hidden = sum(1 for rec, _vec, _key in items if rec.get("hidden"))
+    suffix = f" ({hidden} junk hidden)" if hidden else ""
+    return f"{time.strftime('%H:%M:%S')} OK {name}: {len(items)} segments{suffix}"
 
 
 def commit_items(name, items, existing, done):
@@ -392,7 +404,7 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH, workers=N
                         continue
                     items = res["items"]
                     commit_items(name, items, existing, done)
-                    print(f"{time.strftime('%H:%M:%S')} OK {name}: {len(items)} segments", flush=True)
+                    print(ok_line(name, items), flush=True)
         else:
             model, vad = get_model()
             for name in todo:
@@ -402,7 +414,7 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH, workers=N
                     print(f"{time.strftime('%H:%M:%S')} SKIP {name}: {e}", flush=True)
                     continue
                 commit_items(name, items, existing, done)
-                print(f"{time.strftime('%H:%M:%S')} OK {name}: {len(items)} segments", flush=True)
+                print(ok_line(name, items), flush=True)
         try:
             config.prune_cache()
         except Exception:

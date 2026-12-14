@@ -21,6 +21,7 @@ import backup
 import config
 import export as export_mod
 import insights
+import junk
 import pipeline
 import s3backup
 import searchindex
@@ -79,6 +80,72 @@ class VoiceCacheTest(unittest.TestCase):
         self.assertAlmostEqual(speaker.similarity_to(profile, loaded[key]), 0.6, places=6)
         self.assertIsNone(speaker.similarity_to(None, loaded[key]))
         self.assertIsNone(speaker.similarity_to(profile, None))
+
+
+class JunkFilterTest(unittest.TestCase):
+    DAY = "2026-11-30"
+
+    def setUp(self):
+        self.path = _write_day(self.DAY, [
+            _row("20261130-100000.opus", "2026-11-30T10:00:01.000", "2026-11-30T10:00:02.000", "Ок."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:03.000", "2026-11-30T10:00:04.000", "Ту."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:05.000", "2026-11-30T10:00:06.000", "Тут."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:07.000", "2026-11-30T10:00:08.000", "Ну ладно."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:09.000", "2026-11-30T10:00:10.000", "Хорошо."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:11.000", "2026-11-30T10:00:12.000", "Хорошо."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:13.000", "2026-11-30T10:00:14.000", "Хорошо."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:15.000", "2026-11-30T10:00:16.000",
+                 "Купи хлеб и молоко по дороге домой вечером."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:17.000", "2026-11-30T10:00:18.000",
+                 "Позвони маме."),
+            _row("20261130-100000.opus", "2026-11-30T10:00:19.000", "2026-11-30T10:00:20.000",
+                 "Скрытая пользователем строка.", hidden=True),
+        ])
+
+    def tearDown(self):
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+    def test_learn_and_is_junk(self):
+        data = junk.learn(min_count=3, save=True)
+        learned = set(data["learned"])
+        self.assertIn("хорошо", learned)
+        self.assertNotIn("позвони маме", learned)
+        for text in ("Ок.", "Ту.", "Тут.", "Ну ладно.", "Хорошо.", "Угу.", "Да."):
+            self.assertTrue(junk.is_junk(text, learned), text)
+        for text in ("Позвони маме.", "Купи хлеб и молоко.", "Купи хлеб"):
+            self.assertFalse(junk.is_junk(text, learned), text)
+
+    def test_apply_and_restore_are_non_destructive(self):
+        def read_rows():
+            with open(self.path, encoding="utf-8") as f:
+                return [json.loads(l) for l in f if l.strip()]
+
+        res = junk.apply_history()
+        self.assertEqual(res["marked"], 7)  # Ок, Ту, Тут, Ну ладно + 3×Хорошо
+        rows = read_rows()
+        marked = [r for r in rows if r.get("junk")]
+        self.assertEqual(len(marked), 7)
+        self.assertTrue(all(r.get("hidden") and r["junk"] == "short" for r in marked))
+        self.assertEqual([r["text"] for r in rows if not r.get("hidden")],
+                         ["Купи хлеб и молоко по дороге домой вечером.", "Позвони маме."])
+        # user-hidden row stays hidden but is not tagged as junk
+        user_hidden = [r for r in rows if r["text"] == "Скрытая пользователем строка."][0]
+        self.assertTrue(user_hidden.get("hidden"))
+        self.assertNotIn("junk", user_hidden)
+
+        # second apply is idempotent
+        self.assertEqual(junk.apply_history()["marked"], 0)
+
+        # restore returns junk rows only, leaving the user-hidden row alone
+        r2 = junk.apply_history(restore=True)
+        self.assertEqual(r2["restored"], 7)
+        rows2 = read_rows()
+        self.assertEqual(sum(1 for r in rows2 if not r.get("hidden")), 9)
+        self.assertEqual(sum(1 for r in rows2 if r.get("hidden")), 1)
+        self.assertFalse(any("junk" in r for r in rows2))
 
 
 class SearchIndexTest(unittest.TestCase):

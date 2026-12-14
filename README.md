@@ -198,6 +198,18 @@ leaving home: watcher heartbeat, dashboard API, Syncthing connection and
 pending files, transcription queue, latest backup age and free disk space;
 it exits non-zero if something needs attention.
 
+Short-garbage filter (`junk.py`): history is scanned for 1–2 word phrases;
+single words up to 3 letters or from the filler lexicon, known two-word fillers
+and short phrases repeated at least 3 times are treated as short garbage. The
+learned list is stored in the `junk_filter` setting of `diary.db`. Matching rows
+are not deleted: they get `hidden: true` and `junk: "short"`, so they disappear
+from the feed, counts, search, insights and text export while staying in the
+raw JSONL and under the dashboard's "скрытые" toggle. The pipeline applies the
+same rules to new phrases automatically. Commands: `python junk.py --list`,
+`python junk.py --apply --dry-run`, `python junk.py --apply`,
+`python junk.py --restore`. In the first pass 1193 of 3561 rows were marked,
+leaving 2368 visible.
+
 Performance notes: voice vectors (192 float32 per phrase) are cached in
 `diary.db` (`voice_embeddings`), so recomputing scores after a mark only does
 dot products and never re-decodes audio; transcription of a backlog of 6+
@@ -402,6 +414,7 @@ pc/
   export.py          human-readable text export of the diary (summary + phrases)
   s3backup.py        offsite S3/B2 backup: snapshot zip + text export (audio opt-in, off)
   denoise.py         non-destructive cleaned listening copies (RNNoise/gentle), originals untouched
+  junk.py            learn short-garbage phrases from history and hide/restore them
   health.py          one-command status check (watcher, sync, backup, disk, S3)
   run_insights.bat   batch run for the scheduler
   store.py           SQLite: insights, build log, tasks, vectors, search index

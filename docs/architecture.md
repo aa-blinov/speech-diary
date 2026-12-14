@@ -214,7 +214,11 @@ assets with a one-year `immutable` cache. `/app` is served by `pc/mobile.py`
 Editing a phrase (`segments.py`) rewrites its transcript row under
 `pipeline.lock` with a temp file + retried replace; `hidden: true` rows are
 skipped by the feed totals, profanity counts, search and insight builds, while
-the raw text stays in the JSONL until the row is restored. Search and archive
+the raw text stays in the JSONL until the row is restored. `junk.py` learns
+frequent 1–2 word garbage from the history (`junk_filter` setting), hides
+matches with `hidden: true, junk: "short"` (never touching user-hidden rows or
+rows already tagged, so manual un-hiding sticks), and the pipeline tags new
+short garbage the same way. `junk.py --restore` un-hides only tagged rows. Search and archive
 questions share `textsearch.py` (a small Russian ending stripper; question
 retrieval scores phrases by matched stems instead of requiring every word).
 `backup.py` makes a consistent SQLite copy plus transcripts and voice vectors
