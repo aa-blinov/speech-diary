@@ -6,6 +6,7 @@ pc/cache/
 pc/tmp/
 pc/state.json
 pc/pipeline.log
+pc/pipeline-task.log
 pc/web.log
 pc/phone_offset.txt
 pc/pipeline.lock
@@ -14,11 +15,12 @@ pc/rerate.lock
 pc/rerate.state.json
 pc/pipeline-watch.log
 pc/insights/
+pc/insights.imported/
 pc/insights.log
 pc/diary.db
 pc/diary.db-wal
 pc/diary.db-shm
-pc/voice_profile.npy
+pc/*.npy
 pc/config.local.json
 
 # Python
@@ -44,4 +46,5 @@ Thumbs.db
 
 # Built APK and intermediate objects
 android/dnevnik.apk
+android/*.idsig
 .build/

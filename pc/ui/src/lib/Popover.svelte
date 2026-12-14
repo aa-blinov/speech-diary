@@ -43,7 +43,7 @@
 	{@render trigger({ toggle, open })}
 	{#if open}
 		<div
-			class="absolute top-full z-40 mt-2 border border-[#26313a] bg-[#0b0f13] p-3 {align === 'right' ? 'right-0' : 'left-0'} {panelClass}"
+			class="absolute top-full z-50 mt-2 border border-[#26313a] bg-[#0b0f13] p-3 max-sm:fixed max-sm:inset-x-3 max-sm:top-24 max-sm:mt-0 max-sm:w-auto max-sm:max-h-[70vh] max-sm:overflow-y-auto {align === 'right' ? 'right-0' : 'left-0'} {panelClass}"
 		>
 			{@render children({ close })}
 		</div>

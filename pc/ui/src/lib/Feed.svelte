@@ -285,7 +285,9 @@
 					</p>
 					<p class="text-[#a49e8e]">
 						Как настроить: отметь 2–3 своих фразы длиннее двух секунд и 1–2 чужих (телевизор,
-						собеседник), затем нажми «совет» и включи «только мой голос».
+						собеседник), затем нажми «совет» и включи «только мой голос». Отметка остаётся
+						на строке; повторное нажатие на ту же кнопку снимает её, нажатие на другую —
+						меняет на противоположную.
 					</p>
 					<ul class="list-disc space-y-1 pl-4 text-[#a49e8e]">
 						<li>фразы короче 0,5 с не оцениваются — «да», «угу» останутся без цифры;</li>
@@ -348,18 +350,22 @@
 						<button
 							onclick={() => onenroll(x)}
 							disabled={busy === x.t0}
-							aria-label="Отметить как мой голос"
-							class="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[#bcb6a6] transition hover:text-[#cfe0b8] focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:min-h-9 max-sm:px-2.5 max-sm:text-[12px]"
+							aria-pressed={x.mark === 'me'}
+							aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
+							title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
+							class="shrink-0 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:min-h-9 max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#cfe0b8]' : 'border-transparent text-[#bcb6a6] hover:text-[#cfe0b8]'}"
 						>
-							{busy === x.t0 ? '…' : 'это я'}
+							{busy === x.t0 ? '…' : x.mark === 'me' ? 'это я ✓' : 'это я'}
 						</button>
 						<button
 							onclick={() => onenroll(x, true)}
 							disabled={busy === x.t0}
-							aria-label="Отметить как чужой голос"
-							class="shrink-0 rounded px-1 py-0.5 text-[10px] text-[#8a8576] transition hover:text-[#e08a78] focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-9"
+							aria-pressed={x.mark === 'neg'}
+							aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
+							title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
+							class="shrink-0 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-9 max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/60 bg-[#e08a78]/15 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
 						>
-							не я
+							{busy === x.t0 ? '…' : x.mark === 'neg' ? 'не я ✓' : 'не я'}
 						</button>
 					</li>
 				{/each}

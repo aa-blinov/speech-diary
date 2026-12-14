@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -83,8 +84,10 @@ def load_state():
 
 
 def save_state(done):
-    with open(STATE, "w", encoding="utf-8") as f:
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(sorted(done), f, ensure_ascii=False, indent=0)
+    os.replace(tmp, STATE)
 
 
 def file_start(name):
@@ -95,22 +98,43 @@ def file_start(name):
 
 
 def acquire_lock():
-    if os.path.exists(LOCK):
+    """Atomic lock file: O_EXCL, with one stale-takeover retry."""
+    for _ in range(2):
         try:
-            if time.time() - os.path.getmtime(LOCK) < 7200:
+            fd = os.open(LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(LOCK) < 7200:
+                    return False
+                os.remove(LOCK)
+            except OSError:
                 return False
         except OSError:
-            pass
-        try:
-            os.remove(LOCK)
-        except OSError:
             return False
+    return False
+
+
+def files_in_transcript(path):
+    """Chunk names already present in a day file (dedup / crash recovery)."""
+    names = set()
     try:
-        with open(LOCK, "w") as f:
-            f.write(str(os.getpid()))
-        return True
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    name = json.loads(line).get("file")
+                except Exception:
+                    continue
+                if name:
+                    names.add(name)
     except OSError:
-        return False
+        pass
+    return names
 
 
 def clean_text(t):
@@ -166,9 +190,19 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
             return 0
 
         model, vad = get_model()
+        existing = {}
 
         for name in todo:
             start = file_start(name)
+            day_path = os.path.join(OUT, start.strftime("%Y-%m-%d.jsonl"))
+            if day_path not in existing:
+                existing[day_path] = files_in_transcript(day_path)
+            if name in existing[day_path]:
+                # already transcribed: state was lost or rows were restored
+                done.add(name)
+                save_state(done)
+                print(f"{time.strftime('%H:%M:%S')} SKIP {name}: already in transcript", flush=True)
+                continue
             src = os.path.join(SRC, name)
             with tempfile.TemporaryDirectory() as td:
                 wav = os.path.join(td, "a.wav")
@@ -183,13 +217,15 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
                     raw = w.readframes(w.getnframes())
                 audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
-            out_path = os.path.join(OUT, start.strftime("%Y-%m-%d.jsonl"))
+            out_path = day_path
             kept = 0
             with open(out_path, "a", encoding="utf-8") as f:
                 for s in segs:
                     text = clean_text(s.text)
-                    # Latin letters without Cyrillic: a hallucination on noise or TV
-                    if text and not CYR.search(text) and re.search(r"[A-Za-z]", text):
+                    # empty output and Latin-only hallucinations on noise or TV
+                    if not text:
+                        continue
+                    if not CYR.search(text) and re.search(r"[A-Za-z]", text):
                         continue
                     t0 = (start + dt.timedelta(seconds=float(s.start))).isoformat(timespec="milliseconds")
                     t1 = (start + dt.timedelta(seconds=float(s.end))).isoformat(timespec="milliseconds")
@@ -201,9 +237,14 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
                         rec["sim"] = round(sim, 3)
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     kept += 1
+            existing[day_path].add(name)
             done.add(name)
             save_state(done)
             print(f"{time.strftime('%H:%M:%S')} OK {name}: {kept} segments", flush=True)
+        try:
+            config.prune_cache()
+        except Exception:
+            pass
         return len(todo)
     finally:
         try:
@@ -221,7 +262,7 @@ def watch_takeover():
         return True
     except FileExistsError:
         try:
-            if time.time() - os.path.getmtime(WATCH_LOCK) > 60:
+            if time.time() - os.path.getmtime(WATCH_LOCK) > 180:
                 os.remove(WATCH_LOCK)
                 return watch_takeover()
         except OSError:
@@ -247,6 +288,17 @@ def main():
         return 3
 
     print(f"{time.strftime('%H:%M:%S')} watching {SRC} every {WATCH_INTERVAL}s", flush=True)
+    stop = threading.Event()
+
+    def heartbeat():
+        # keep watch.lock fresh even while a long backlog run is in progress
+        while not stop.wait(5):
+            try:
+                os.utime(WATCH_LOCK, None)
+            except OSError:
+                pass
+
+    threading.Thread(target=heartbeat, daemon=True).start()
     try:
         while True:
             try:
@@ -256,6 +308,7 @@ def main():
                 print(f"{time.strftime('%H:%M:%S')} ERR {e}", flush=True)
             time.sleep(WATCH_INTERVAL)
     finally:
+        stop.set()
         try:
             os.remove(WATCH_LOCK)
         except OSError:

@@ -61,9 +61,16 @@ The move is a single `mv` after the file is closed. This matters: Syncthing must
 never see a half-written file, or it will sync it twice and produce conflict
 copies.
 
-The dashboard heartbeat is `status.json`, rewritten every 10 seconds. It sits in
-the shared directory, but the computer also reads it directly over adb, so the
-page updates in seconds rather than minutes.
+The dashboard heartbeat is `status.json`, rewritten every 10 seconds. Its
+temporary file is written to `/sdcard/rec_tmp` and renamed into `/sdcard/rec`,
+so Syncthing never sees a `status.json.tmp` name. The computer reads the
+heartbeat directly over adb, so the page updates in seconds rather than
+minutes.
+
+If the dashboard uses `access_token`, put the same value into `~/.diary_token`
+on the phone (one line, no spaces). The notification link then opens the
+dashboard with `?token=...`. The shell also accepts a custom address through
+the `PC_URL` environment variable.
 
 ## Syncthing
 
@@ -93,7 +100,7 @@ the network returns.
 
 ```bash
 pkill -f rec.sh
-termux-microphone-record -q
+pkill -f termux-microphone-record
 ```
 
 Back on:
@@ -101,3 +108,9 @@ Back on:
 ```bash
 nohup bash ~/rec.sh >/dev/null 2>&1 &
 ```
+
+Kill the recorder as well: a recorder left over from the old loop keeps the
+microphone busy and the new loop only recovers after its first failed start
+check. If `rec_tmp` still holds finished-looking `*.opus` files after a manual
+restart, start `rec.sh` again - its recovery loop moves complete chunks into
+`rec` and drops duplicates.

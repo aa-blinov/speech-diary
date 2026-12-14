@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS insight_versions (
     data  TEXT
 );
 CREATE INDEX IF NOT EXISTS versions_date ON insight_versions(date);
+CREATE TABLE IF NOT EXISTS voice_marks (
+    file TEXT NOT NULL,
+    off  REAL NOT NULL,
+    kind TEXT NOT NULL,
+    idx  INTEGER,
+    at   REAL,
+    PRIMARY KEY (file, off)
+);
 """
 
 _ready = False
@@ -188,6 +196,15 @@ def migrate_json():
                  rec.get("status", "error"), rec.get("model"), None),
             )
         moved += 1
+    # everything imported (or already in the DB): keep the folder as an archive
+    # outside the active name so the import does not run again
+    if folder.exists():
+        target = config.ROOT / "insights.imported"
+        if not target.exists():
+            try:
+                folder.rename(target)
+            except OSError:
+                pass
     return moved
 
 
@@ -217,20 +234,69 @@ def list_versions(date, limit=50):
             data = None
         out.append({"id": r["id"], "date": r["date"], "at": r["at"],
                     "model": r["model"], "data": data,
-                    "covered": r["covered"], "kind": r["kind"]})
+                    "covered": r["covered"], "kind": r["kind"] or "full"})
     return out
 
 
 def seed_versions():
     """Give the current result a version row once, so the switcher is never empty."""
     with conn() as c:
-        current = c.execute("SELECT date, at, model, hash, data FROM insights").fetchall()
+        # legacy rows had no kind; a stored result is always a full snapshot
+        c.execute("UPDATE insights SET kind='full' WHERE kind IS NULL OR kind=''")
+        c.execute("UPDATE insight_versions SET kind='full' WHERE kind IS NULL OR kind=''")
+        current = c.execute(
+            "SELECT date, at, model, hash, data, covered, kind FROM insights"
+        ).fetchall()
         for r in current:
             has = c.execute("SELECT 1 FROM insight_versions WHERE date=? LIMIT 1",
                             (r["date"],)).fetchone()
             if has:
                 continue
             c.execute(
-                "INSERT INTO insight_versions(date, at, model, hash, data) VALUES(?,?,?,?,?)",
-                (r["date"], r["at"] or 0, r["model"], r["hash"], r["data"]),
+                "INSERT INTO insight_versions(date, at, model, hash, data, covered, kind) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (r["date"], r["at"] or 0, r["model"], r["hash"], r["data"],
+                 r["covered"] or 0, r["kind"] or "full"),
             )
+
+
+def set_mark(file, off, kind, idx):
+    with conn() as c:
+        c.execute(
+            "INSERT INTO voice_marks(file, off, kind, idx, at) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(file, off) DO UPDATE SET kind=excluded.kind, idx=excluded.idx, at=excluded.at",
+            (file, off, kind, idx, time.time()),
+        )
+
+
+def get_marks(files=None):
+    with conn() as c:
+        if files:
+            q = ",".join("?" for _ in files)
+            rows = c.execute("SELECT file, off, kind FROM voice_marks WHERE file IN (%s)" % q,
+                             list(files)).fetchall()
+        else:
+            rows = c.execute("SELECT file, off, kind FROM voice_marks").fetchall()
+    return {(r["file"], round(float(r["off"]), 3)): r["kind"] for r in rows}
+
+
+def get_mark(file, off):
+    with conn() as c:
+        r = c.execute("SELECT kind, idx FROM voice_marks WHERE file=? AND off=?",
+                      (file, off)).fetchone()
+    return dict(r) if r else None
+
+
+def delete_mark(file, off):
+    with conn() as c:
+        c.execute("DELETE FROM voice_marks WHERE file=? AND off=?", (file, off))
+
+
+def reindex_marks(kind, removed_idx):
+    with conn() as c:
+        c.execute("UPDATE voice_marks SET idx = idx - 1 WHERE kind=? AND idx > ?", (kind, removed_idx))
+
+
+def clear_marks():
+    with conn() as c:
+        c.execute("DELETE FROM voice_marks")

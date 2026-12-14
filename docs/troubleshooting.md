@@ -70,6 +70,24 @@ run `python pipeline.py` by hand.
 - Both devices must be on the same network.
 - `python web.py --port 8090` must listen on `0.0.0.0`, not only localhost.
 
+## Every page returns 401 Unauthorized
+
+`access_token` is set in `config.local.json`, but the browser or app has no
+cookie yet. Open the dashboard once with the token:
+`http://<computer-ip>:8090/?token=<token>`. The Android app has to be rebuilt
+with `-DefaultUrl "http://192.168.0.100:8090/app?token=<token>"` (or the address
+edited through the long-press dialog), and the phone's `~/.diary_token` must
+contain the same token for the notification link. If the phone's address bar
+reports a 403 instead, the server rejected the `Host` name: use an IP address
+on the local network or a `.local`/plain hostname.
+
+## The transcription task fails with "The process cannot access the file"
+
+On Windows the watcher keeps `pipeline.log` open; a second process cannot
+append to it. `run_pipeline.bat` writes to `pipeline-task.log` instead. If you
+edit the `.bat` files, keep CRLF line endings, otherwise `cmd.exe` fails with a
+"file not found" error and the scheduled task returns code 1.
+
 ## Recording stops when the screen locks
 
 Android kills background processes. You need:

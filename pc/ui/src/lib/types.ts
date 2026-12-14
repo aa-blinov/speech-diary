@@ -1,6 +1,6 @@
 export type Item = {
 	t: string; text: string; sim: number | null; file: string; t0: string; t1: string;
-	a: number | null; b: number | null;
+	a: number | null; b: number | null; mark?: 'me' | 'neg' | null;
 };
 export type State = {
 	date: string; dates: string[]; hours: number[]; totalSec: number; segments: number;

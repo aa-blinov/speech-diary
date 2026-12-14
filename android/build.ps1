@@ -4,7 +4,10 @@
 #   platforms\android-11     (platform 30)
 param(
     [string]$Sdk = "D:\android-sdk",
-    [string]$Out = "$PSScriptRoot\..\.build\android"
+    [string]$Out = "$PSScriptRoot\..\.build\android",
+    # Optional default address baked into the APK, e.g. an /app?token=... URL.
+    # Only the build copy changes; the repository source keeps the plain URL.
+    [string]$DefaultUrl = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -26,7 +29,19 @@ Set-Location $PSScriptRoot
     -R "$Out\res.zip" --java "$Out\gen" --auto-add-overlay `
     --min-sdk-version 23 --target-sdk-version 30
 
-$sources = @("$PSScriptRoot\src\ru\blinov\dnevnik\MainActivity.java", "$Out\gen\ru\blinov\dnevnik\R.java")
+$mainSrc = "$PSScriptRoot\src\ru\blinov\dnevnik\MainActivity.java"
+if ($DefaultUrl) {
+    $srcDir = Join-Path $Out "src\ru\blinov\dnevnik"
+    New-Item -ItemType Directory -Force -Path $srcDir | Out-Null
+    $code = Get-Content $mainSrc -Raw -Encoding utf8
+    $escaped = $DefaultUrl.Replace('\', '\\').Replace('"', '\"')
+    $code = [regex]::Replace($code, 'private static final String DEFAULT_URL = "[^"]*";',
+        'private static final String DEFAULT_URL = "' + $escaped + '";')
+    $mainSrc = Join-Path $srcDir "MainActivity.java"
+    Set-Content -Path $mainSrc -Value $code -Encoding utf8 -NoNewline
+}
+
+$sources = @($mainSrc, "$Out\gen\ru\blinov\dnevnik\R.java")
 & "$java\javac.exe" --release 8 -classpath $plat -d "$Out\classes" @sources
 
 $classes = Get-ChildItem "$Out\classes" -Recurse -Filter *.class | ForEach-Object { $_.FullName }
@@ -35,7 +50,8 @@ $classes = Get-ChildItem "$Out\classes" -Recurse -Filter *.class | ForEach-Objec
 & "$java\jar.exe" uf "$Out\base.apk" -C "$Out\dex" classes.dex
 & "$bt\zipalign.exe" -f 4 "$Out\base.apk" "$Out\aligned.apk"
 
-$ks = Join-Path $Out "debug.keystore"
+# Keep the debug key between builds, otherwise `adb install -r` refuses the update.
+$ks = Join-Path (Split-Path $Out -Parent) "debug.keystore"
 if (-not (Test-Path $ks)) {
     & "$java\keytool.exe" -genkeypair -keystore $ks -alias androiddebugkey `
         -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 `

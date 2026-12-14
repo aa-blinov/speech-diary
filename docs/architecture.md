@@ -91,35 +91,57 @@ without context.
 
 Segments without Cyrillic but with Latin letters are dropped: on noise and TV
 the model sometimes emits English words that have no place in a Russian diary.
+Empty recognition results are not written at all. A chunk already present in
+the day file is skipped by name, so a crash between appending and saving
+`state.json` does not duplicate rows.
+
+`pipeline.lock` is created with `O_CREAT|O_EXCL`; the watcher refreshes
+`watch.lock` from a heartbeat thread while a long run is in progress, so a
+second watcher does not steal the lock. `state.json` is replaced atomically.
 
 ## Voice profile and recompute
 
-CAM++ (`campplus.onnx`, sherpa-onnx) computes an embedding per segment. The
-"this is my voice" button averages the phrase vector into the profile and
-normalises it. Similarity is the cosine between profile and segment.
+CAM++ (`campplus.onnx`, sherpa-onnx) computes an embedding per segment.
+"это я" appends the vector to `voice_pos.npy`; the profile is the normalised
+mean of those vectors. "не я" appends to `voice_neg.npy` and only informs the
+suggested threshold. Similarity is the cosine between profile and segment.
+Each mark is stored in `voice_marks` in `diary.db` and returned on feed rows.
 
 The pipeline can only write `sim` for segments it transcribes *after* the
 profile exists. `rerate.py` fills in the rest: it walks every transcript file,
-decodes each chunk once, and rewrites rows with fresh scores. `web.py` starts it
-in a background process after each enrollment and exposes progress in the API
-(`rating`).
+decodes each chunk once, computes new scores, then merges only those `sim`
+fields into the current day file while holding `pipeline.lock`. Rows appended
+by the watcher during the run are kept. When no profile exists, rerate removes
+all `sim` values instead. `web.py` starts it in a background process after
+each enrollment and exposes progress in the API (`rating`).
 
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/state?date=YYYY-MM-DD&tz=300` | day state: feed, hours, statuses, profanity counts |
-| GET | `/api/day?date=YYYY-MM-DD&offset=0&limit=200` | paged feed of a day |
-| POST | `/api/enroll` | `{file, a, b}` — add a fragment to the profile |
+| GET | `/api/day?date=YYYY-MM-DD&offset=0&limit=200` | paged feed of a day (`around=HH:MM[:SS]` jumps to a time) |
+| POST | `/api/enroll` | `{file, a, b, negative?}` — add "это я" / "не я"; same mark again removes it; `{"action":"unmark"}` or `{"action":"reset"}` |
 | GET | `/api/insights?date=YYYY-MM-DD` | cached day insights or their status |
-| POST | `/api/insights` | `{date, force}` — start a background build |
+| POST | `/api/insights` | `{date, force?, full?}` — start a background build |
+| GET | `/api/versions?date=YYYY-MM-DD` | stored insight versions |
 | GET | `/api/builds?date=YYYY-MM-DD` | build log for the day |
 | GET | `/api/tasks?date=YYYY-MM-DD` | task checkboxes |
 | POST | `/api/tasks` | `{date, text, done}` — tick a task |
-| GET | `/api/search?q=...` | substring search across all transcripts |
+| GET | `/api/search?q=...` | substring search across all transcripts, newest first |
 | GET | `/audio/<file>.opus` | serve the original chunk |
 
-Insights, the build log and the checkboxes live in `diary.db` (SQLite, WAL),
-not in loose files: a crash costs at most the last transaction.
+Every `date` is validated as `YYYY-MM-DD`; `tz` must be an integer in
+`-720..840`; unknown `/api/*` paths return JSON 404. When `access_token` is
+configured, every page and endpoint requires it via `?token=`, `Authorization:
+Bearer` or the `diary_token` HttpOnly cookie. POSTs require
+`Content-Type: application/json`, a same-origin `Origin` (when the browser sends
+one), and a local/LAN `Host` header; `HEAD` is supported like `GET` without a
+body. Static files are resolved with a real-path boundary check.
+
+Insights, the build log, task checkboxes, versions and voice marks live in
+`diary.db` (SQLite, WAL), not in loose files: a crash costs at most the last
+transaction. Legacy `insights/*.json` files are imported once and the folder is
+renamed to `insights.imported`.
 
 Static dashboard files are served from `pc/ui/build`.

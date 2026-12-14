@@ -107,6 +107,10 @@
 
 	async function enroll(x: Item, negative = false) {
 		busy = x.t0;
+		const kind = negative ? 'neg' : 'me';
+		const prev = x.mark ?? null;
+		// same button again removes the mark, the other one switches it
+		x.mark = prev === kind ? null : kind;
 		try {
 			const r = await fetch('/api/enroll', {
 				method: 'POST',
@@ -114,9 +118,12 @@
 				body: JSON.stringify({ file: x.file, start: x.t0, end: x.t1, a: x.a, b: x.b, negative })
 			});
 			if (!r.ok) throw new Error(String(r.status));
+			const res = (await r.json()) as { mark?: 'me' | 'neg' | null };
+			x.mark = res.mark ?? null;
 			err = '';
 			await load();
 		} catch {
+			x.mark = prev;
 			err = negative
 				? 'не удалось запомнить чужой голос: фрагмент короткий или сервер не ответил'
 				: 'не удалось записать голос: фрагмент короткий или сервер не ответил';

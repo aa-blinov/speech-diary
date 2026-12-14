@@ -2,10 +2,11 @@
 # Continuous recording in short chunks plus a heartbeat for the dashboard.
 #
 # Locations:
-#   /sdcard/rec_tmp  — the chunk being recorded
-#   /sdcard/rec      — finished chunks (complete files only, so Syncthing never
-#                      sees a half-written recording)
+#   /sdcard/rec_tmp  — the chunk being recorded and the heartbeat temp file
+#   /sdcard/rec      — finished files only (complete chunks, status.json), so
+#                      Syncthing never sees a half-written or temporary name
 #   /sdcard/rec/status.json — "alive, recording chunk N", rewritten every 10 s
+#   ~/.diary_token   — optional dashboard access token (for the notification link)
 #
 # Install as ~/rec.sh, with a copy at ~/.termux/boot/00-rec.sh for Termux:Boot.
 
@@ -18,6 +19,7 @@ HOME_DIR="$HOME"
 
 termux-wake-lock 2>/dev/null
 mkdir -p "$OUT" "$TMP"
+rm -f "$OUT/status.json.tmp"
 
 # Start Syncthing if it is not running
 if ! pgrep -f "syncthing serve" >/dev/null 2>&1; then
@@ -46,14 +48,17 @@ done
 # Every 30 s the same loop updates an ongoing notification, so the phone itself
 # shows whether it is recording and whether anything is still waiting to sync.
 PC_URL="${PC_URL:-http://192.168.0.100:8090/}"
+TOKEN=$(cat "$HOME_DIR/.diary_token" 2>/dev/null || echo "")
+[ -n "$TOKEN" ] && PC_URL="${PC_URL}?token=$TOKEN"
 (
   STKEY=$(grep -o '<apikey>[^<]*' "$HOME_DIR/.config/syncthing/config.xml" 2>/dev/null | head -1 | cut -d'>' -f2)
   FID=""
   tick=0
   while true; do
     CUR=$(cat "$HOME_DIR/cur_chunk" 2>/dev/null || echo "")
-    printf '{"ts":%s,"chunk":"%s"}' "$(date +%s)" "$CUR" > "$OUT/status.json.tmp"
-    mv "$OUT/status.json.tmp" "$OUT/status.json"
+    # the temp file stays outside the synced folder: only the final rename lands in $OUT
+    printf '{"ts":%s,"chunk":"%s"}' "$(date +%s)" "$CUR" > "$TMP/status.json.tmp"
+    mv -f "$TMP/status.json.tmp" "$OUT/status.json"
 
     if [ $((tick % 3)) -eq 0 ]; then
       need=""

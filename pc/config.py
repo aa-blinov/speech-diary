@@ -12,6 +12,7 @@ next to this file (git-ignored). By default everything lives next to the code:
 """
 import json
 import os
+import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -63,6 +64,9 @@ ASR_MODEL = opt("asr_model", "gigaam-v4-e2e-rnnt")
 ASR_QUANT = opt("asr_quant", "int8")
 CHUNK_SECONDS = int(opt("chunk_seconds", 60))
 
+# Optional access token. Empty means the dashboard trusts the local network.
+ACCESS_TOKEN = opt("access_token", "")
+
 # OpenCode Go gateway, OpenAI-compatible. The key can also come from
 # OPENCODE_GO_KEY or from the OpenCode auth store.
 LLM_BASE = opt("llm_base", "https://opencode.ai/inference/go/openai/v1")
@@ -81,3 +85,39 @@ LLM_DAYS = int(opt("llm_days", 3))
 def adb_args():
     """adb command line, with the serial when one is configured."""
     return [ADB, "-s", SERIAL] if SERIAL else [ADB]
+
+
+def prune_cache(max_bytes=1_200_000_000, max_age_days=3):
+    """Drop decoded WAVs: old ones by age, then oldest until under the cap.
+
+    Only the cache is touched; audio and transcripts are never deleted here.
+    """
+    try:
+        items = [(p, p.stat()) for p in CACHE.glob("*.wav") if p.is_file()]
+    except OSError:
+        return 0
+    now = time.time()
+    removed = 0
+    keep = []
+    for p, st in items:
+        if now - st.st_mtime > max_age_days * 86400:
+            try:
+                p.unlink()
+                removed += 1
+                continue
+            except OSError:
+                pass
+        keep.append([st.st_mtime, st.st_size, p])
+    total = sum(x[1] for x in keep)
+    if total > max_bytes:
+        keep.sort(key=lambda x: x[0])
+        for mtime, size, p in keep:
+            if total <= max_bytes:
+                break
+            try:
+                p.unlink()
+                total -= size
+                removed += 1
+            except OSError:
+                pass
+    return removed

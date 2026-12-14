@@ -150,6 +150,12 @@ cp config.example.json config.local.json
 | `llm_key` | OpenCode Go API key for day insights (empty: insights off) |
 | `llm_models` | comma-separated model list, free ones by default |
 | `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |
+| `access_token` | optional shared secret; when set, every page and API call needs it |
+
+With `access_token` set, open the dashboard once as
+`http://<computer-ip>:8090/?token=<token>`: the server stores it in an HttpOnly
+cookie for a year. Scripts can send `Authorization: Bearer <token>` instead.
+The phone app takes the token in its start address (`/app?token=<token>`).
 
 ### Automation
 
@@ -168,9 +174,14 @@ One page per day, addressed as `#/YYYY-MM-DD`:
 - day strip: minutes, phrases, profanity, plus a 24-hour ruler that jumps the
   feed to an hour;
 - feed: the day's phrases, paged in both directions, with the voice filter;
+  "это я" and "не я" marks stay visible on the row and are saved in the
+  database, so a reload keeps them; clicking the same mark again removes it,
+  clicking the other one switches it;
 - insights panel (right on desktop, a "Фразы | Итоги" switch on the phone):
-  summary, topics, tasks with checkboxes, promises, decisions, ideas, rebuild
-  and the build log;
+  summary, topics as separate lines, tasks with checkboxes, promises,
+  decisions, ideas, "необычное", the quote of the day, mood, extra groups
+  (people, places, money, health, open questions), versions, rebuild and the
+  build log;
 - search: results grouped by day; a hit opens the day at that phrase, scrolls
   to it and highlights the query.
 
@@ -206,11 +217,14 @@ is retried with backoff; 429 waits, 5xx retries, 401/403 stops and tells the
 dashboard that the key is not accepted. `llm_models` overrides the chain.
 
 A day is split into ~9k-character chunks, each extracted separately and then
-reduced into one answer, because free models dislike long contexts. Chunks are
-processed in one batch with pauses between calls: free models are slow and
-quota-bound, so bursts only produce 429s. `run_insights.bat` runs the batch, and
-a scheduled task repeats it every six hours; a day is rebuilt at most once per
-`llm_refresh_hours` (6) unless "пересобрать" forces it.
+reduced into one answer, because free models dislike long contexts. The final
+merge is checked field by field: if a field the chunks did find comes back
+empty from the merge call, the local merge fills it in, so details are not lost
+to one weak answer. Chunks are processed in one batch with pauses between
+calls: free models are slow and quota-bound, so bursts only produce 429s.
+`run_insights.bat` runs the batch, and a scheduled task repeats it every six
+hours; a day is rebuilt at most once per `llm_refresh_hours` (6) unless
+"пересобрать" forces it.
 
 Results are stored in `diary.db` (SQLite, WAL), not in loose JSON: the day
 result, every build attempt and the task checkboxes. A crash costs at most the
@@ -224,25 +238,38 @@ tried. 401/403 stops the batch and the dashboard says the key is not accepted.
 
 ## Voice profile
 
-The "this is my voice" button on a phrase adds its CAM++ embedding to
-`voice_profile.npy`. After two or three phrases the profile is good enough to
-use the "my voice only" filter: every row shows a similarity score and you can
-move the threshold.
+The "это я" button on a phrase adds its CAM++ embedding to the profile
+(average of `voice_pos.npy`); "не я" keeps the vector separately, only to
+calibrate the threshold. After two or three own phrases and one or two foreign
+ones (TV, a voice next to you), press "совет" to take the suggested threshold
+and turn on "только мой голос": every row shows a similarity score and the
+filter keeps the rows above the threshold. Marks are persisted per phrase, so
+they survive reloads and can be toggled off or switched.
 
-Enrolling triggers a background recompute, so phrases transcribed before the
-profile existed get their scores too (about 30 seconds for a day of speech).
+Enrolling triggers a background recompute that merges new `sim` values into
+the current transcript files under the pipeline lock, so rows appended by the
+watcher at the same time are never overwritten. When the profile is reset all
+stale scores are removed.
 
 The profile is an averaged vector, not a recording — speech cannot be
-reconstructed from it. Delete the file to start over.
+reconstructed from it. Reset clears the profile and all marks.
 
 ## Privacy
 
-- Audio and text never leave your devices. The network is used only by
-  Syncthing between phone and computer, plus one-time model downloads.
-- The dashboard has no authentication: it is meant for a trusted home network.
-  Do not expose port 8090 to the internet.
+- Audio and text never leave your devices, except the day's transcript text
+  sent to the configured LLM gateway when you build insights. The network is
+  used by Syncthing between phone and computer, plus one-time model downloads.
+- Set `access_token` so every page and API call needs the secret, sent once as
+  `?token=` or as a Bearer header. State-changing POSTs require JSON, a
+  same-origin `Origin` header and a local/LAN `Host` name. Responses carry
+  `X-Frame-Options: DENY`, `nosniff` and a no-referrer policy.
+- The dashboard still speaks plain HTTP on the home network: anyone who can
+  sniff the LAN could read traffic. Do not expose port 8090 to the internet;
+  for remote access put it behind a VPN such as WireGuard or Tailscale, or a
+  TLS reverse proxy. The Android app allows cleartext traffic only for this
+  LAN address.
 - The repository contains code only — no recordings, transcripts or voice
-  profiles. `config.local.json` and every data directory are in `.gitignore`.
+  profiles. `config.local.json`, `diary.db` and every `*.npy` are ignored.
 
 ## Limitations
 

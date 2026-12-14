@@ -237,23 +237,53 @@ def split_chunks(text, size=CHUNK_CHARS, cap=MAX_CHUNKS):
     return chunks
 
 
+def _as_list(value):
+    if isinstance(value, str):
+        return [value]
+    return value if isinstance(value, list) else []
+
+
 def merge_local(parts):
     out = {"summary": "", "quote": "", "mood": {},
            **{f: [] for f in FIELDS}}
     summaries = []
+    labels, energies = [], []
     for p in parts:
         if p.get("summary"):
             summaries.append(clean_item(p["summary"], 400))
         if p.get("quote") and not out["quote"]:
             out["quote"] = clean_item(p["quote"], 200)
-        if isinstance(p.get("mood"), dict) and p["mood"].get("label"):
-            out["mood"] = p["mood"]
+        mood = p.get("mood") if isinstance(p.get("mood"), dict) else {}
+        if mood.get("label"):
+            labels.append(clean_item(mood["label"], 40))
+        if isinstance(mood.get("energy"), (int, float)):
+            energies.append(int(mood["energy"]))
         for field in FIELDS:
-            for item in p.get(field) or []:
+            for item in _as_list(p.get(field)):
                 s = clean_item(item)
                 if s and s not in out[field]:
                     out[field].append(s)
     out["summary"] = " ".join(summaries)[:900]
+    if labels or energies:
+        label = max(set(labels), key=labels.count) if labels else ""
+        energy = round(sum(energies) / len(energies)) if energies else None
+        out["mood"] = {"label": label, "energy": energy}
+    return out
+
+
+def fill_missing(merged, local):
+    """Keep the model's merge, but never lose a field the parts did contain."""
+    if not isinstance(merged, dict):
+        return local
+    out = dict(merged)
+    for key in ("summary", "quote"):
+        if not clean_item(out.get(key, "")):
+            out[key] = local.get(key, "")
+    if not (isinstance(out.get("mood"), dict) and out["mood"].get("label")):
+        out["mood"] = local.get("mood") or {}
+    for field in FIELDS:
+        if not _as_list(out.get(field)):
+            out[field] = local.get(field, [])
     return out
 
 
@@ -264,8 +294,11 @@ def reduce_parts(parts, key, session, models, log):
     for p in parts:
         trimmed.append({
             "summary": clean_item(p.get("summary", ""), 300),
-            **{f: [clean_item(x, 160) for x in (p.get(f) or [])[:6]] for f in FIELDS},
+            "quote": clean_item(p.get("quote", ""), 160),
+            "mood": p.get("mood") if isinstance(p.get("mood"), dict) else {},
+            **{f: [clean_item(x, 160) for x in _as_list(p.get(f))[:6]] for f in FIELDS},
         })
+    local = merge_local(trimmed)
     packed = json.dumps(trimmed, ensure_ascii=False)
     if len(packed) <= INCR_MAX_CHARS:
         try:
@@ -274,10 +307,10 @@ def reduce_parts(parts, key, session, models, log):
                  {"role": "user", "content": packed}],
                 key, session, models, log,
             )
-            return parse_json(text)
+            return fill_missing(parse_json(text), local)
         except Exception as e:
             log.append({"merge": "failed", "error": str(e)[:200]})
-    return merge_local(trimmed)
+    return local
 
 
 def acquire_lock():
@@ -336,20 +369,28 @@ def build(date, force=False, full=False):
 
 
 def _clean(data):
+    if not isinstance(data, dict):
+        data = {}
     cleaned = {"summary": clean_item(data.get("summary", ""), 900)}
+    short_ok = {"topics", "people", "places"}
     for field in FIELDS:
         seen, items = set(), []
-        for item in data.get(field) or []:
+        for item in _as_list(data.get(field)):
+            if not isinstance(item, (str, int, float)):
+                continue
             s = clean_item(item)
             low = s.lower()
             if not s or low in seen:
                 continue
-            if len(s) < 10 or re.match(r"^(да|нет|ок|окей|угу|ага)[,!.]?\s", low):
+            min_len = 2 if field in short_ok else 10
+            if field not in short_ok and re.match(r"^(да|нет|ок|окей|угу|ага)[,!.]?\s", low):
+                continue
+            if len(s) < min_len:
                 continue
             seen.add(low)
             items.append(s)
         cleaned[field] = items[:6 if field == "topics" else 5]
-    cleaned["quote"] = clean_item(data.get("quote", ""), 220)
+    cleaned["quote"] = clean_item(data.get("quote", ""), 220).strip(" «»\"'")
     mood = data.get("mood") if isinstance(data.get("mood"), dict) else {}
     label = clean_item(mood.get("label", ""), 40)
     try:

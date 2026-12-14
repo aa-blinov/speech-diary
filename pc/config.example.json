@@ -12,6 +12,9 @@
   "chunk_seconds": 60,
   "llm_base": "https://opencode.ai/inference/go/openai/v1",
   "llm_key": "",
-  "llm_models": "subq-savant-1.4-free,muse-ember-1.1-free,iceman-contributor-free",
-  "llm_timeout": 120
+  "llm_models": "subq-savant-1.4-free,muse-ember-1.1-free,muse-spark-1.3-contributor",
+  "llm_timeout": 120,
+  "access_token": "",
+  "llm_refresh_hours": 6,
+  "llm_max_tokens": 6000
 }

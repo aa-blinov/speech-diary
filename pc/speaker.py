@@ -54,11 +54,9 @@ def _load_list(path):
 def _append(path, vec):
     arr = _load_list(path)
     vec = vec.reshape(1, -1).astype(np.float32)
-    if arr.size == 0:
-        arr = vec
-    else:
-        arr = np.vstack([arr, vec])[-MAX_SAMPLES:]
+    arr = vec if arr.size == 0 else np.vstack([arr, vec])
     np.save(path, arr)
+    return len(arr) - 1
 
 
 def load_profile():
@@ -73,19 +71,48 @@ def save_profile(vec):
     np.save(PROFILE, vec)
 
 
+def rebuild_profile():
+    """Mean of the positive vectors; the only writer of voice_profile.npy."""
+    arr = _load_list(POS)
+    if arr.size == 0:
+        try:
+            os.remove(PROFILE)
+        except OSError:
+            pass
+        return
+    mean = arr.mean(axis=0)
+    n = np.linalg.norm(mean)
+    if n > 0:
+        save_profile(mean / n)
+
+
 def add_to_profile(vec):
-    """Average a "this is me" vector into the profile and keep it for calibration."""
-    _append(POS, vec)
-    cur = load_profile()
-    new = vec if cur is None else (cur + vec)
-    save_profile(new / np.linalg.norm(new))
-    return True
+    """Average a "this is me" vector into the profile; returns its index."""
+    idx = _append(POS, vec)
+    rebuild_profile()
+    return idx
 
 
 def add_negative(vec):
     """Keep a "not me" vector; it only informs the threshold."""
-    _append(NEG, vec)
-    return True
+    return _append(NEG, vec)
+
+
+def remove_at(kind, idx):
+    """Drop one marked vector (toggling a mark off)."""
+    path = POS if kind == "me" else NEG
+    arr = _load_list(path)
+    if 0 <= idx < len(arr):
+        arr = np.delete(arr, idx, axis=0)
+        if len(arr):
+            np.save(path, arr)
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    if kind == "me":
+        rebuild_profile()
 
 
 def _sims(vectors, profile):

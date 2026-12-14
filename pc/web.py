@@ -3,6 +3,9 @@ Web dashboard: recording state, transcripts, voice profile.
 Usage: python web.py --port 8090
 """
 import argparse
+import hmac
+import ipaddress
+import math
 import mimetypes
 import datetime as dt
 import glob
@@ -10,8 +13,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -40,58 +45,84 @@ ADB = config.ADB
 SERIAL = config.SERIAL
 
 _status_cache = {"at": 0.0, "val": None, "fail_until": 0.0}
+_status_lock = threading.Lock()
+_st_cache = {"at": 0.0, "val": None}
 STATUS_TTL = 5
 STATUS_BACKOFF = 60
 
 
-def phone_status():
-    """Phone status over adb; the synced file is the fallback."""
+def _aged_status(now):
     cached = _status_cache["val"]
+    if cached is None:
+        return None
+    age = cached["age"]
+    return {**cached, "age": (age + now - _status_cache["at"]) if age is not None else None}
+
+
+def phone_status():
+    """Phone status over adb; the synced file is the fallback.
+
+    Only one request at a time runs adb; others reuse the cached value, so a
+    stalled phone never piles up subprocesses.
+    """
     now = time.time()
-    if cached is not None and now - _status_cache["at"] < STATUS_TTL:
-        age = cached["age"]
-        return {**cached, "age": (age + now - _status_cache["at"]) if age is not None else None}
-    if cached is not None and now < _status_cache["fail_until"]:
-        age = cached["age"]
-        return {**cached, "age": (age + now - _status_cache["at"]) if age is not None else None}
-
-    val = None
+    if (_status_cache["val"] is not None
+            and (now - _status_cache["at"] < STATUS_TTL or now < _status_cache["fail_until"])):
+        return _aged_status(now)
+    if not _status_lock.acquire(blocking=False):
+        return _aged_status(now)
     try:
-        raw = subprocess.run(
-            config.adb_args() + ["shell", "cat /sdcard/rec/status.json; echo '@@'; date +%s"],
-            capture_output=True, text=True, timeout=4,
-        ).stdout
-        head, _, tail = raw.partition("@@")
-        data = json.loads(head.strip())
-        phone_now = float(tail.strip())
-        ts = data.get("ts")
-        val = {
-            "chunk": data.get("chunk") or "",
-            "age": max(0.0, phone_now - float(ts)) if isinstance(ts, (int, float)) else None,
-            "src": "adb",
-        }
-    except Exception:
-        val = None
+        now = time.time()
+        if (_status_cache["val"] is not None
+                and (now - _status_cache["at"] < STATUS_TTL or now < _status_cache["fail_until"])):
+            return _aged_status(now)
 
-    if val is None:
-        _status_cache["fail_until"] = now + STATUS_BACKOFF
+        val = None
         try:
-            path = os.path.join(AUDIO, "status.json")
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            val = {"chunk": data.get("chunk") or "", "age": now - os.path.getmtime(path), "src": "file"}
+            raw = subprocess.run(
+                config.adb_args() + ["shell", "cat /sdcard/rec/status.json; echo '@@'; date +%s"],
+                capture_output=True, text=True, timeout=4,
+            ).stdout
+            head, _, tail = raw.partition("@@")
+            data = json.loads(head.strip())
+            phone_now = float(tail.strip())
+            ts = data.get("ts")
+            val = {
+                "chunk": data.get("chunk") or "",
+                "age": max(0.0, phone_now - float(ts)) if isinstance(ts, (int, float)) else None,
+                "src": "adb",
+            }
         except Exception:
             val = None
 
-    _status_cache["at"] = time.time()
-    _status_cache["val"] = val
-    return val
+        if val is None:
+            _status_cache["fail_until"] = now + STATUS_BACKOFF
+            try:
+                path = os.path.join(AUDIO, "status.json")
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                val = {"chunk": data.get("chunk") or "", "age": now - os.path.getmtime(path), "src": "file"}
+            except Exception:
+                val = None
+
+        _status_cache["at"] = time.time()
+        _status_cache["val"] = val
+        return val
+    finally:
+        _status_lock.release()
 
 NAME_RE = re.compile(r"^(\d{8})-(\d{6})\.opus$")
 DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+# App shell metadata with no diary content; the browser fetches the manifest
+# without cookies, so requiring a token there would only break installation.
+PUBLIC_PATHS = {"/manifest.webmanifest", "/robots.txt"}
 
 
 def st_connected():
+    now = time.time()
+    if now - _st_cache["at"] < STATUS_TTL:
+        return _st_cache["val"]
+    val = None
     try:
         with open(ST_CONFIG, encoding="utf-8") as f:
             key = re.search(r"<apikey>([^<]+)</apikey>", f.read())
@@ -102,9 +133,12 @@ def st_connected():
         with urllib.request.urlopen(req, timeout=2) as r:
             data = json.load(r)
         c = (data.get("connections") or {}).get(PHONE_ID)
-        return bool(c and c.get("connected"))
+        val = bool(c and c.get("connected"))
     except Exception:
-        return None
+        val = None
+    _st_cache["at"] = time.time()
+    _st_cache["val"] = val
+    return val
 
 
 def audio_files():
@@ -147,7 +181,12 @@ def load_segments(date):
                 t1 = dt.datetime.fromisoformat(o["end"])
             except Exception:
                 continue
-            segs.append({"t0": t0, "t1": t1, "text": (o.get("text") or "").strip(),
+            text = (o.get("text") or "").strip()
+            # rows without a single letter or digit are silence artefacts;
+            # dropping them here keeps /api/day.total equal to state.segments
+            if not re.search(r"[0-9A-Za-zА-Яа-яЁё]", text):
+                continue
+            segs.append({"t0": t0, "t1": t1, "text": text,
                          "file": o.get("file", ""), "sim": o.get("sim")})
     segs.sort(key=lambda s: s["t0"])
     return segs
@@ -158,7 +197,7 @@ def dates_available():
     return sorted(d for d in ds if DATE_RE.match(d))
 
 
-def search_transcripts(term, offset=0, limit=50, max_scan=3000, shift=0):
+def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0):
     """Substring search across every day, newest first. Returns (hits, total).
 
     `shift` (minutes) moves the reported time of day the same way /api/day does,
@@ -173,24 +212,37 @@ def search_transcripts(term, offset=0, limit=50, max_scan=3000, shift=0):
         date = os.path.basename(path)[:-6]
         try:
             with open(path, encoding="utf-8") as f:
-                for line in f:
-                    if not line.strip() or q not in line.lower():
-                        continue
-                    row = json.loads(line)
-                    text = row.get("text") or ""
-                    if q not in text.lower():
-                        continue
-                    if offset <= total < offset + limit:
-                        t = row["start"][11:19]
-                        if shift:
-                            t = (dt.datetime.fromisoformat(row["start"])
-                                 + dt.timedelta(minutes=shift)).strftime("%H:%M:%S")
-                        hits.append({"date": date, "t": t, "text": text})
-                    total += 1
-                    if total >= max_scan:
-                        return hits, total
+                lines = f.readlines()
         except Exception:
             continue
+        found = []
+        for line in lines:
+            if not line.strip() or q not in line.lower():
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            text = row.get("text") or ""
+            if q not in text.lower():
+                continue
+            found.append((row.get("start") or "", text))
+        # a day file is appended in processing order, which can differ from
+        # recording order (late sync, recovered chunks); sort by time explicitly
+        found.sort(key=lambda x: x[0], reverse=True)
+        for start_ts, text in found:
+            if offset <= total < offset + limit:
+                try:
+                    t = dt.datetime.fromisoformat(start_ts).strftime("%H:%M:%S")
+                    if shift:
+                        t = (dt.datetime.fromisoformat(start_ts)
+                             + dt.timedelta(minutes=shift)).strftime("%H:%M:%S")
+                except Exception:
+                    continue
+                hits.append({"date": date, "t": t, "text": text})
+            total += 1
+            if max_scan and total >= max_scan:
+                return hits, total
     return hits, total
 
 
@@ -252,6 +304,12 @@ def start_rerate():
     running = rating_state()
     if running and running.get("running") and time.time() - float(running.get("at", 0)) < 3600:
         return
+    lock = config.ROOT / "rerate.lock"
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime < 600:
+            return
+    except OSError:
+        pass
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rerate.py")
     try:
         subprocess.Popen(
@@ -264,7 +322,18 @@ def start_rerate():
         pass
 
 
-def feed_row(s):
+def mark_off(a):
+    return None if a is None else round(float(a), 3)
+
+
+def feed_marks(segs):
+    try:
+        return store.get_marks(sorted({s["file"] for s in segs if s.get("file")}))
+    except Exception:
+        return {}
+
+
+def feed_row(s, marks=None):
     # offsets come from the unshifted timestamps: with a client in another
     # timezone the "this is me" button would cut the wrong fragment
     m = NAME_RE.match(s["file"])
@@ -273,8 +342,9 @@ def feed_row(s):
         fs = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
         off_a = (s.get("raw0", s["t0"]) - fs).total_seconds()
         off_b = (s.get("raw1", s["t1"]) - fs).total_seconds()
+    mark = marks.get((s["file"], mark_off(off_a))) if marks else None
     return {"t": s["t0"].strftime("%H:%M:%S"), "text": s["text"],
-            "sim": s["sim"], "file": s["file"],
+            "sim": s["sim"], "file": s["file"], "mark": mark,
             "t0": s["t0"].isoformat(), "t1": s["t1"].isoformat(),
             "a": off_a, "b": off_b}
 
@@ -302,8 +372,9 @@ def day_feed(date, tz=None, offset=0, limit=200, around=None):
                 rev[i]["t0"].hour * 3600 + rev[i]["t0"].minute * 60 + rev[i]["t0"].second - want))
             offset = max(0, idx - limit // 2)
     page = rev[offset:offset + limit]
+    marks = feed_marks(page)
     return {"date": date, "total": len(segs), "offset": offset, "limit": limit,
-            "feed": [feed_row(s) for s in page]}
+            "feed": [feed_row(s, marks) for s in page]}
 
 
 _days_cache = {}
@@ -367,7 +438,9 @@ def build_state(date, tz=None, with_feed=True):
         free_gb = None
 
     last = segs[-1] if segs else None
-    feed = [feed_row(s) for s in segs[-80:][::-1]] if with_feed else []
+    recent = segs[-80:][::-1] if with_feed else []
+    marks = feed_marks(recent)
+    feed = [feed_row(s, marks) for s in recent]
     return {
         "date": date,
         "dates": dates_available(),
@@ -501,9 +574,103 @@ def render_phone():
     return html
 
 
+def clean_date(raw):
+    """Empty -> None, valid YYYY-MM-DD -> itself, anything else -> ''."""
+    if raw in (None, ""):
+        return None
+    return raw if isinstance(raw, str) and DATE_RE.match(raw) else ""
+
+
+def latest_date():
+    ds = dates_available()
+    return ds[-1] if ds else dt.date.today().isoformat()
+
+
+def parse_tz(q):
+    """Client timezone offset in minutes; None when absent, error str when bad."""
+    raw = q.get("tz", [""])[0]
+    if raw == "":
+        return None, None
+    try:
+        tz = int(raw)
+    except ValueError:
+        return None, "bad tz"
+    if tz < -720 or tz > 840:
+        return None, "bad tz"
+    return tz, None
+
+
+def parse_around(raw):
+    """'HH:MM[:SS]' -> itself; empty -> None; bad or out of range -> error str."""
+    if not raw:
+        return None, None
+    m = re.match(r"^(\d{1,2}):(\d{2})(?::(\d{2}))?$", raw)
+    if not m:
+        return None, "bad around"
+    h, mi, s = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    if h > 23 or mi > 59 or s > 60:
+        return None, "bad around"
+    return raw, None
+
+
 class Handler(BaseHTTPRequestHandler):
+    _set_token_cookie = False
+
     def log_message(self, *a):
         pass
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        if self._set_token_cookie and config.ACCESS_TOKEN:
+            self.send_header("Set-Cookie", f"diary_token={config.ACCESS_TOKEN}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000")
+        super().end_headers()
+
+    def _host_ok(self):
+        """Only local/LAN names are accepted, so DNS rebinding cannot reach us."""
+        raw = (self.headers.get("Host") or "").strip().lower()
+        if not raw:
+            return False
+        if raw.startswith("["):
+            host = raw[1:].split("]")[0]
+        elif raw.count(":") == 1:
+            host = raw.rsplit(":", 1)[0]
+        else:
+            host = raw
+        if host in ("localhost", "127.0.0.1", "::1") or host == socket.gethostname().lower():
+            return True
+        try:
+            ip = ipaddress.ip_address(host)
+            return ip.is_private or ip.is_loopback or ip.is_link_local
+        except ValueError:
+            return host.endswith(".local") or "." not in host
+
+    def _auth_ok(self):
+        token = config.ACCESS_TOKEN
+        if not token:
+            return True
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        given = q.get("token", [""])[0]
+        if given and hmac.compare_digest(given, token):
+            self._set_token_cookie = True
+            return True
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:], token):
+            return True
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "diary_token" and hmac.compare_digest(v, token):
+                return True
+        return False
+
+    def _origin_ok(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = self.headers.get("Host", "")
+        return origin in (f"http://{host}", f"https://{host}")
 
     def _json(self, obj, code=200):
         body = json.dumps(obj, ensure_ascii=False).encode()
@@ -511,38 +678,78 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _body(self, limit=1_000_000):
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if n < 0 or n > limit:
+            raise ValueError("bad body")
+        return json.loads(self.rfile.read(n) or b"{}")
 
     def do_POST(self):
-        if self.path == "/api/tasks":
+        path = urllib.parse.urlsplit(self.path).path
+        if not self._host_ok():
+            self._json({"ok": False, "error": "bad host"}, 403)
+            return
+        if not self._auth_ok():
+            self._json({"ok": False, "error": "unauthorized"}, 401)
+            return
+        if not self._origin_ok():
+            self._json({"ok": False, "error": "bad origin"}, 403)
+            return
+        if "application/json" not in self.headers.get("Content-Type", ""):
+            self._json({"ok": False, "error": "json expected"}, 415)
+            return
+        if path == "/api/tasks":
             try:
-                n = int(self.headers.get("Content-Length", 0))
-                req = json.loads(self.rfile.read(n) or b"{}")
-                store.set_task(req["date"], req["text"], bool(req.get("done")))
+                req = self._body()
+                if not isinstance(req, dict):
+                    raise ValueError("bad json")
+                d = clean_date(req.get("date"))
+                text = req.get("text")
+                done = req.get("done")
+                if not d or not isinstance(text, str) or not text.strip() or len(text) > 500:
+                    raise ValueError("bad task")
+                if not isinstance(done, bool):
+                    raise ValueError("bad done")
+                store.set_task(d, text, done)
                 self._json({"ok": True})
             except Exception as e:
                 self._json({"ok": False, "error": str(e)}, 400)
             return
-        if self.path == "/api/insights":
+        if path == "/api/insights":
             try:
-                n = int(self.headers.get("Content-Length", 0))
-                req = json.loads(self.rfile.read(n) or b"{}")
+                req = self._body()
             except Exception:
-                req = {}
-            date = req.get("date") or (dates_available() or [dt.date.today().isoformat()])[-1]
-            force = bool(req.get("force"))
-            full = bool(req.get("full"))
-            current = store.get_insight(date) or {}
+                self._json({"ok": False, "error": "bad json"}, 400)
+                return
+            if not isinstance(req, dict):
+                self._json({"ok": False, "error": "bad json"}, 400)
+                return
+            d = clean_date(req.get("date"))
+            if not d:
+                self._json({"ok": False, "error": "date required"}, 400)
+                return
+            date = d
+            force = req.get("force") is True
+            full = req.get("full") is True
+            try:
+                current = store.get_insight(date) or {}
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 500)
+                return
             if (not force and current.get("status") == "running"
                     and time.time() - float(current.get("at") or 0) < 1800):
                 self._json({"status": "running"})
                 return
             script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "insights.py")
-            args = [sys.executable, script, date]
+            args = [sys.executable, script]
             if force:
                 args.append("--force")
             if full:
                 args.append("--full")
+            args += ["--", date]
             try:
                 subprocess.Popen(args, cwd=os.path.dirname(script),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -550,72 +757,148 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json({"status": "error", "error": str(e)}, 500)
             return
-        if self.path != "/api/enroll":
-            self.send_error(404)
+        if path == "/api/enroll":
+            self._enroll()
+            return
+        self._json({"ok": False, "error": "not found"}, 404)
+
+    def _enroll(self):
+        try:
+            req = self._body()
+        except Exception:
+            self._json({"ok": False, "error": "bad json"}, 400)
+            return
+        if not isinstance(req, dict):
+            self._json({"ok": False, "error": "bad json"}, 400)
+            return
+        action = req.get("action")
+        if action not in (None, "reset", "unmark"):
+            self._json({"ok": False, "error": "bad action"}, 400)
             return
         try:
-            n = int(self.headers.get("Content-Length", 0))
-            req = json.loads(self.rfile.read(n) or b"{}")
-            if req.get("action") == "reset":
+            if action == "reset":
                 speaker.reset()
+                store.clear_marks()
                 start_rerate()
-                self._json({"ok": True})
+                self._json({"ok": True, "threshold": None, "mark": None})
                 return
-            name = os.path.basename(req["file"])
+            if "negative" in req and not isinstance(req["negative"], bool):
+                raise ValueError("bad negative")
+            name = os.path.basename(str(req.get("file") or ""))
+            fname = NAME_RE.match(name)
+            if not fname:
+                raise ValueError("bad file")
+            file_start = dt.datetime.strptime(fname.group(1) + fname.group(2), "%Y%m%d%H%M%S")
+            if req.get("a") is not None or req.get("b") is not None:
+                a = float(req["a"])
+                b = float(req["b"])
+            else:
+                start = dt.datetime.fromisoformat(req["start"])
+                end = dt.datetime.fromisoformat(req["end"])
+                a = (start - file_start).total_seconds()
+                b = (end - file_start).total_seconds()
+            if not (math.isfinite(a) and math.isfinite(b) and a >= 0 and b > a
+                    and b - a <= 30 and b <= 600):
+                raise ValueError("bad range")
+            off = mark_off(a)
+            if action == "unmark":
+                existing = store.get_mark(name, off)
+                if existing:
+                    speaker.remove_at(existing["kind"], existing["idx"])
+                    store.delete_mark(name, off)
+                    store.reindex_marks(existing["kind"], existing["idx"])
+                    start_rerate()
+                self._json({"ok": True, "mark": None, "threshold": speaker.suggest_threshold()})
+                return
+            kind = "neg" if req.get("negative") is True else "me"
+            existing = store.get_mark(name, off)
+            if existing and existing["kind"] == kind:
+                speaker.remove_at(existing["kind"], existing["idx"])
+                store.delete_mark(name, off)
+                store.reindex_marks(existing["kind"], existing["idx"])
+                start_rerate()
+                self._json({"ok": True, "mark": None, "threshold": speaker.suggest_threshold()})
+                return
             wav = wav_for(name)
             if not wav:
                 self._json({"ok": False, "error": "decode"}, 400)
                 return
-            start = dt.datetime.fromisoformat(req["start"])
-            end = dt.datetime.fromisoformat(req["end"])
-            fname = NAME_RE.match(name)
-            file_start = dt.datetime.strptime(fname.group(1) + fname.group(2), "%Y%m%d%H%M%S")
-            if req.get("a") is not None and req.get("b") is not None:
-                a = float(req["a"])
-                b = float(req["b"])
-            else:
-                a = (start - file_start).total_seconds()
-                b = (end - file_start).total_seconds()
-            samples = slice_audio(wav, max(0, a), max(0, b))
+            samples = slice_audio(wav, a, b)
             v = speaker.embed(samples)
             if v is None:
                 self._json({"ok": False, "error": "short"}, 400)
                 return
-            if req.get("negative"):
-                speaker.add_negative(v)
-            else:
-                speaker.add_to_profile(v)
+            if existing:
+                speaker.remove_at(existing["kind"], existing["idx"])
+                store.delete_mark(name, off)
+                store.reindex_marks(existing["kind"], existing["idx"])
+            idx = speaker.add_negative(v) if kind == "neg" else speaker.add_to_profile(v)
+            store.set_mark(name, off, kind, idx)
             start_rerate()
-            self._json({"ok": True, "threshold": speaker.suggest_threshold()})
+            self._json({"ok": True, "mark": kind, "threshold": speaker.suggest_threshold()})
+        except (ValueError, KeyError, TypeError) as e:
+            self._json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
             self._json({"ok": False, "error": str(e)}, 500)
 
+    def do_HEAD(self):
+        self.do_GET()
+
+    def _send_bytes(self, data, ctype, cache=None):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        if cache:
+            self.send_header("Cache-Control", cache)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
     def do_GET(self):
-        if self.path.startswith("/api/state"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            date = q.get("date", [""])[0]
-            try:
-                tz = int(q.get("tz", [""])[0])
-            except ValueError:
-                tz = None
-            if not date:
-                ds = dates_available()
-                date = ds[-1] if ds else dt.date.today().isoformat()
-            self._json(build_state(date, tz, q.get("feed", ["1"])[0] != "0"))
+        if not self._host_ok():
+            if self.path.startswith("/api/"):
+                self._json({"ok": False, "error": "bad host"}, 403)
+            else:
+                self.send_error(403, "bad host")
             return
-        if self.path.startswith("/api/insights"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
-            data = store.get_insight(date) or {"status": "none", "date": date}
-            self._json(data)
+        parts = urllib.parse.urlsplit(self.path)
+        path = parts.path
+        if path not in PUBLIC_PATHS and not self._auth_ok():
+            if self.path.startswith("/api/"):
+                self._json({"ok": False, "error": "unauthorized"}, 401)
+            else:
+                self.send_error(401, "unauthorized")
             return
-        if self.path == "/api/day" or self.path.startswith("/api/day?"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
-            try:
-                tz = int(q.get("tz", [""])[0])
-            except ValueError:
-                tz = None
+        q = urllib.parse.parse_qs(parts.query)
+        if path == "/api/state":
+            d = clean_date(q.get("date", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            tz, terr = parse_tz(q)
+            if terr:
+                self._json({"error": terr}, 400)
+                return
+            self._json(build_state(d or latest_date(), tz, q.get("feed", ["1"])[0] != "0"))
+            return
+        if path == "/api/insights":
+            d = clean_date(q.get("date", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            date = d or latest_date()
+            self._json(store.get_insight(date) or {"status": "none", "date": date})
+            return
+        if path == "/api/day":
+            d = clean_date(q.get("date", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            date = d or latest_date()
+            tz, terr = parse_tz(q)
+            if terr:
+                self._json({"error": terr}, 400)
+                return
             try:
                 offset = max(0, int(q.get("offset", ["0"])[0]))
             except ValueError:
@@ -624,19 +907,20 @@ class Handler(BaseHTTPRequestHandler):
                 limit = min(500, max(1, int(q.get("limit", ["200"])[0])))
             except ValueError:
                 limit = 200
-            around = q.get("around", [""])[0] or None
+            around, aerr = parse_around(q.get("around", [""])[0])
+            if aerr:
+                self._json({"error": aerr}, 400)
+                return
             self._json(day_feed(date, tz, offset, limit, around))
             return
-        if self.path.startswith("/api/days"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if path == "/api/days":
             month = q.get("month", [""])[0]
             if not re.match(r"^\d{4}-\d{2}$", month):
                 self._json({"days": {}})
                 return
             self._json({"month": month, "days": month_minutes(month)})
             return
-        if self.path.startswith("/api/search"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        if path == "/api/search":
             term = q.get("q", [""])[0]
             try:
                 offset = max(0, int(q.get("offset", ["0"])[0]))
@@ -646,71 +930,73 @@ class Handler(BaseHTTPRequestHandler):
                 limit = min(100, max(1, int(q.get("limit", ["50"])[0])))
             except ValueError:
                 limit = 50
-            try:
-                tz = int(q.get("tz", [""])[0])
-                shift = tz - phone_offset()
-            except ValueError:
-                shift = 0
+            tz, terr = parse_tz(q)
+            if terr:
+                self._json({"error": terr}, 400)
+                return
+            shift = (tz - phone_offset()) if tz is not None else 0
             hits, total = search_transcripts(term, offset, limit, shift=shift)
             self._json({"hits": hits, "total": total, "offset": offset})
             return
-        if self.path.startswith("/api/versions"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
+        if path == "/api/versions":
+            d = clean_date(q.get("date", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            date = d or latest_date()
             self._json({"date": date, "versions": store.list_versions(date)})
             return
-        if self.path.startswith("/api/builds"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            date = q.get("date", [""])[0] or None
-            self._json({"builds": store.list_builds(date, 20)})
+        if path == "/api/builds":
+            d = clean_date(q.get("date", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            self._json({"builds": store.list_builds(d, 20)})
             return
-        if self.path.startswith("/api/tasks"):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            date = q.get("date", [""])[0]
-            self._json({"tasks": store.get_tasks(date) if date else {}})
+        if path == "/api/tasks":
+            d = clean_date(q.get("date", [""])[0])
+            if d == "":
+                self._json({"error": "bad date"}, 400)
+                return
+            self._json({"tasks": store.get_tasks(d) if d else {}})
             return
-        if self.path.startswith("/audio/"):
-            name = os.path.basename(self.path[len("/audio/"):])
+        if path.startswith("/api/"):
+            self._json({"error": "not found"}, 404)
+            return
+        if path == "/audio" or path.startswith("/audio/"):
+            name = os.path.basename(urllib.parse.unquote(path[len("/audio/"):])) if path.startswith("/audio/") else ""
             p = os.path.join(AUDIO, name)
-            if NAME_RE.match(name) and os.path.exists(p):
-                data = open(p, "rb").read()
-                self.send_response(200)
-                self.send_header("Content-Type", "audio/ogg")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+            if NAME_RE.match(name) and os.path.isfile(p):
+                with open(p, "rb") as f:
+                    data = f.read()
+                self._send_bytes(data, "audio/ogg")
             else:
                 self.send_error(404)
             return
-        if self.path == "/app" or self.path.startswith("/app?"):
-            body = render_phone().encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        if path in ("/app", "/app/"):
+            self._send_bytes(render_phone().encode("utf-8"), "text/html; charset=utf-8", cache="no-store")
             return
-        rel = urllib.parse.unquote(self.path.lstrip("/").split("?")[0])
+        rel = urllib.parse.unquote(path.lstrip("/"))
         if not rel or rel.endswith("/"):
             rel = "index.html"
-        p = os.path.normpath(os.path.join(BUILD, rel))
-        if not p.startswith(BUILD):
+        root = os.path.realpath(BUILD)
+        p = os.path.realpath(os.path.join(BUILD, rel))
+        try:
+            inside = os.path.commonpath([root, p]) == root
+        except ValueError:
+            inside = False
+        if not inside:
             self.send_error(403)
             return
         if not os.path.isfile(p):
-            p = os.path.join(BUILD, "index.html")
+            p = os.path.join(root, "index.html")
         if not os.path.isfile(p):
             self.send_error(404)
             return
-        data = open(p, "rb").read()
+        with open(p, "rb") as f:
+            data = f.read()
         ctype = mimetypes.guess_type(p)[0] or "application/octet-stream"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
+        self._send_bytes(data, ctype)
 
 def main():
     ap = argparse.ArgumentParser()

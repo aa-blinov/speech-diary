@@ -1,38 +1,52 @@
 # Voice profile
 
 Why: the phone records more than your voice. A TV, a conversation nearby, a
-colleague at the next desk — all of it lands in the transcript. The profile
+colleague at the next desk - all of it lands in the transcript. The profile
 separates your voice from everyone else's.
 
 ## Marking your phrases
 
 1. Open the dashboard on the phone or the computer.
-2. Find a phrase you definitely said.
-3. Press "это я" ("this is me") to the right of the phrase.
+2. Find 2-3 phrases you definitely said (better longer than two seconds).
+3. Press "это я" ("this is me") to the right of each phrase.
+4. Find 1-2 phrases that are definitely not you (TV, a call, a colleague) and
+   press "не я" ("not me").
+5. Press the "совет X" button next to the threshold slider, then turn on
+   "только мой голос" ("my voice only").
 
-Two or three phrases of a couple of seconds are enough. After each mark the
-profile is recalculated and rows start showing a number — similarity to the
-profile.
+The marks are stored per phrase in `diary.db` and shown on the row: a marked
+button stays highlighted after a reload. Pressing the same button again removes
+the mark; pressing the other button switches it.
 
 ## How it works
 
 - CAM++ (`campplus.onnx` via sherpa-onnx) turns each segment into a 192-number
-  embedding.
-- A mark averages the phrase vector into the profile and normalises it:
-  `profile = normalize(profile + embedding)`.
+  embedding and normalises it.
+- "это я" appends the vector to `voice_pos.npy`; the profile
+  (`voice_profile.npy`) is always the normalised mean of the positive vectors.
+- "не я" appends to `voice_neg.npy` and never enters the profile. It only marks
+  where foreign voices end.
 - `sim` in the JSONL is the cosine between profile and segment: 0 is a different
   voice, 1 is the same one.
+- The suggested threshold is the middle between the weakest "это я" vector and
+  the strongest "не я" vector; if they overlap it is placed just above the
+  strongest foreign one. It is clamped to 0.20-0.90 and the button shows it.
 
-The profile lives in `voice_profile.npy` — an averaged vector, not a recording.
-Speech cannot be reconstructed from it.
+The profile lives in `voice_profile.npy` (plus `voice_pos.npy` and
+`voice_neg.npy`) - averaged vectors, not a recording. Speech cannot be
+reconstructed from them.
 
 ## Scores appear retroactively
 
 The pipeline only writes `sim` for phrases transcribed after the profile exists.
-Enrolling therefore starts `rerate.py`, which walks every transcript file,
-decodes each chunk once and rewrites the rows with fresh scores. A day of speech
-takes about 30 seconds; the dashboard shows "считаю близость 120/475" while it
-runs.
+Enrolling starts `rerate.py`, which decodes each chunk once and merges fresh
+scores into the current transcript files under the pipeline lock. Only the
+`sim` field of the computed rows is changed; rows appended by the watcher while
+it runs are kept. A day of speech takes about 30 seconds; the dashboard shows
+"считаю близость 120/475" while it runs.
+
+After a reset the script removes every stale `sim` value, because no profile
+means no score.
 
 You can also run it by hand:
 
@@ -42,29 +56,33 @@ python rerate.py
 
 ## Threshold
 
-The "threshold" slider and the "my voice only" switch:
+The "threshold" slider and the "только мой голос" switch:
 
-- 0.45 — soft; keeps your phrases, may let similar voices through;
-- 0.55–0.65 — the usual setting in a quiet room;
-- 0.7+ — only confident matches.
+- 0.45 - soft; keeps your phrases, may let similar voices through;
+- 0.55-0.65 - the usual setting in a quiet room;
+- 0.7+ - only confident matches.
 
 The threshold affects display only, never transcription.
 
 ## If the profile went bad
 
-Symptom: your own phrases score 0.2–0.3 while other voices score 0.7+. That
+Symptom: your own phrases score 0.2-0.3 while other voices score 0.7+. That
 means a wrong voice got into the profile (a TV, for instance).
 
+Reset it from the dashboard (the reset endpoint) or delete the files:
+
 ```bash
-rm pc/voice_profile.npy
-python rerate.py     # optional: clears the old scores
+rm pc/voice_profile.npy pc/voice_pos.npy pc/voice_neg.npy
+python rerate.py     # clears the old scores
 ```
 
+The reset button in the UI also clears the persisted marks in `diary.db`.
 Then mark two or three phrases you are sure about. Transcripts are untouched.
 
 ## Limits
 
 - One profile: it cannot separate several people in one room.
-- Very short phrases ("да", "угу") give unstable scores — do not judge by them.
+- Segments shorter than 0.5 s are not scored - "да", "угу" show a dash.
 - A different voice with a similar timbre may pass the threshold.
+- Music and several voices at once produce a noisy vector.
 - The model expects 16 kHz; in heavy noise the embedding is noisy too.

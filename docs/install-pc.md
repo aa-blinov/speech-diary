@@ -76,6 +76,19 @@ Open `http://127.0.0.1:8090/`. From the phone use
 `http://<computer-ip>:8090/` if the firewall allows inbound traffic on the port
 (Windows asks on first launch).
 
+Protect the diary with a shared secret in `config.local.json`:
+
+```json
+{ "access_token": "a-long-random-string" }
+```
+
+Then open `http://<computer-ip>:8090/?token=a-long-random-string` once; the
+server sets an HttpOnly cookie for a year, so bookmarks without the token keep
+working after that. API clients can send `Authorization: Bearer <token>`. If the
+token is empty, the dashboard trusts the whole local network. Plain HTTP is
+still readable by anyone sniffing the LAN - do not expose the port to the
+internet; use a VPN or a TLS reverse proxy for remote access.
+
 For UI work: `npm run dev` in `ui/` — Vite proxies `/api` and `/audio` to
 `127.0.0.1:8090`.
 
@@ -97,6 +110,18 @@ running:
 ```bat
 schtasks /create /tn "ASR Pipeline" /tr "C:\speech-diary\pc\run_pipeline.bat" /sc minute /mo 10 /f
 ```
+
+The task writes to its own `pipeline-task.log`: on Windows a second process
+cannot append to `pipeline.log` while the watcher holds it open, which made the
+task exit with code 1. The pipeline lock is created atomically, so the task and
+the watcher never transcribe the same chunk twice; a chunk already present in
+the transcript is also skipped by name. Keep `*.bat` files with CRLF line
+endings (`.gitattributes` does this on checkout).
+
+Decoded WAVs in `cache/` are a derived cache: `pipeline.py` and `rerate.py`
+delete WAVs older than three days and prune the oldest further if the cache
+grows past about 1.2 GB. Recordings, transcripts and `diary.db` are never
+pruned automatically.
 
 Dashboard at logon: the same, with `windows/start-dashboard.vbs`.
 
