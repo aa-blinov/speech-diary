@@ -63,6 +63,11 @@ CREATE TABLE IF NOT EXISTS voice_marks (
     at   REAL,
     PRIMARY KEY (file, off)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT,
+    at    REAL
+);
 """
 
 _ready = False
@@ -258,6 +263,26 @@ def seed_versions():
                 (r["date"], r["at"] or 0, r["model"], r["hash"], r["data"],
                  r["covered"] or 0, r["kind"] or "full"),
             )
+
+
+def get_setting(key, default=None):
+    with conn() as c:
+        row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key, value):
+    with conn() as c:
+        c.execute(
+            "INSERT INTO settings(key, value, at) VALUES(?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, at=excluded.at",
+            (key, value, time.time()),
+        )
+
+
+def delete_setting(key):
+    with conn() as c:
+        c.execute("DELETE FROM settings WHERE key=?", (key,))
 
 
 def set_mark(file, off, kind, idx):

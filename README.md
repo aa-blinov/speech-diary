@@ -232,6 +232,19 @@ last transaction, and the build log is append-only, so each attempt keeps its
 time, status, model and duration under "история сборок". The key never reaches
 the browser.
 
+The gear button in the header opens the insights settings. **Структура и
+вывод** edits the sections: rename them, change the hint for the model, the
+max number of items, the order, enable or disable a section, move it between
+the main block and the collapsed "прочее" block, or add your own section (for
+example "Благодарность"). **Промпты** edits the three templates (full build,
+incremental update, merge of chunks). Templates use `{fields}` and
+`{schema}`, which are filled from the structure, so the prompt and the JSON
+schema always match the enabled sections. "Сохранить и пересобрать" stores
+the settings and starts a full rebuild of the open day; the structure and
+prompts live in `diary.db` under the `insights_config` key, and changing them
+changes the day digest, so the scheduled batch also picks the new settings up.
+The panel renders whatever sections the structure returns, in its order.
+
 Free models spend their budget on reasoning before answering, so `llm_max_tokens`
 defaults to 6000; an empty answer counts as a failure and the next model is
 tried. 401/403 stops the batch and the dashboard says the key is not accepted.

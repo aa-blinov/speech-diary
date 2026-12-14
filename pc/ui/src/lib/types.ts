@@ -37,6 +37,7 @@ export type Insights = {
 		curious?: string[];
 		quote?: string;
 		mood?: { label?: string; energy?: number | null };
+		[key: string]: any;
 	} | null;
 	errors?: { status?: number; body?: string; error?: string }[];
 };

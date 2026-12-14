@@ -4,11 +4,41 @@
 	import type { Build, Insights } from './types';
 	import { hhmmss } from './format';
 
+	type Field = {
+		key: string;
+		label: string;
+		kind: 'list' | 'text' | 'mood';
+		hint?: string;
+		max?: number;
+		enabled?: boolean;
+		place?: 'main' | 'extra';
+		checkboxes?: boolean;
+	};
+
+	// used only until /api/settings has answered (and if it ever fails)
+	const FALLBACK_FIELDS: Field[] = [
+		{ key: 'summary', label: 'Сводка', kind: 'text', place: 'main', enabled: true },
+		{ key: 'topics', label: 'Темы', kind: 'list', place: 'main', enabled: true },
+		{ key: 'mood', label: 'Настроение', kind: 'mood', place: 'main', enabled: true },
+		{ key: 'quote', label: 'Цитата дня', kind: 'text', place: 'main', enabled: true },
+		{ key: 'tasks', label: 'Задачи', kind: 'list', place: 'main', enabled: true, checkboxes: true },
+		{ key: 'promises', label: 'Обещания', kind: 'list', place: 'main', enabled: true },
+		{ key: 'decisions', label: 'Решения', kind: 'list', place: 'main', enabled: true },
+		{ key: 'ideas', label: 'Идеи', kind: 'list', place: 'main', enabled: true },
+		{ key: 'curious', label: 'Необычное', kind: 'list', place: 'main', enabled: true },
+		{ key: 'people', label: 'Люди', kind: 'list', place: 'extra', enabled: true },
+		{ key: 'places', label: 'Места', kind: 'list', place: 'extra', enabled: true },
+		{ key: 'money', label: 'Деньги', kind: 'list', place: 'extra', enabled: true },
+		{ key: 'health', label: 'Здоровье', kind: 'list', place: 'extra', enabled: true },
+		{ key: 'open', label: 'Открытые вопросы', kind: 'list', place: 'extra', enabled: true }
+	];
+
 	let { day }: { day: string } = $props();
 
 	let ins = $state<Insights | null>(null);
 	let builds = $state<Build[]>([]);
 	let versions = $state<{ id: number; at: number; model: string | null; data: any; kind?: string | null; covered?: number }[]>([]);
+	let fieldsCfg = $state<Field[]>([]);
 	let viewId = $state<number | null>(null);
 	let tasksDone = $state<Record<string, boolean>>({});
 	let loaded = $state(false);
@@ -37,6 +67,28 @@
 		}
 	}
 
+	async function loadFields() {
+		try {
+			const r = await fetch('/api/settings');
+			if (!r.ok) return;
+			const d = await r.json();
+			if (Array.isArray(d?.config?.fields)) fieldsCfg = d.config.fields;
+		} catch {
+			/* keep the fallback structure */
+		}
+	}
+
+	function onSettingsChanged(e: Event) {
+		const detail = (e as CustomEvent).detail ?? {};
+		loadFields();
+		if (detail.rebuild) {
+			viewId = null;
+			// the settings dialog waited for the worker to start; if it did not,
+			// load() simply shows the actual state
+			setTimeout(load, 300);
+		}
+	}
+
 	$effect(() => {
 		day;
 		ins = null;
@@ -49,10 +101,15 @@
 	});
 
 	onMount(() => {
+		loadFields();
+		window.addEventListener('diary-settings-changed', onSettingsChanged);
 		const id = setInterval(() => {
 			if (ins?.status === 'running') load();
 		}, 5000);
-		return () => clearInterval(id);
+		return () => {
+			clearInterval(id);
+			window.removeEventListener('diary-settings-changed', onSettingsChanged);
+		};
 	});
 
 	async function build(force = true, full = false) {
@@ -65,6 +122,7 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ date, force, full })
 			});
+			setTimeout(load, 1200);
 		} catch {
 			load();
 		}
@@ -93,17 +151,19 @@
 		if (e?.status === 429) return 'Не собралось: free-модели заняты. Попробовать позже';
 		return 'Не получилось собрать итоги';
 	}
+
 	function buildDur(b: Build) {
 		if (!b.finished) return '—';
 		const s = Math.round(b.finished - b.started);
 		return s < 60 ? `${s} с` : `${Math.floor(s / 60)} мин ${s % 60} с`;
 	}
-	const data = $derived.by(() => {
+
+	const data = $derived.by((): Record<string, any> | null => {
 		if (viewId != null) {
 			const v = versions.find((x) => x.id === viewId);
 			if (v?.data) return v.data;
 		}
-		return ins?.data ?? null;
+		return (ins?.data as Record<string, any> | null) ?? null;
 	});
 	const latestId = $derived(versions[0]?.id ?? null);
 	const selectedVersion = $derived(viewId != null ? versions.find((v) => v.id === viewId) ?? null : null);
@@ -115,25 +175,30 @@
 	);
 	const running = $derived(ins?.status === 'running');
 
+	const activeFields = $derived(
+		(fieldsCfg.length ? fieldsCfg : FALLBACK_FIELDS).filter((f) => f.enabled !== false)
+	);
+	const mainFields = $derived(activeFields.filter((f) => f.place !== 'extra'));
+	const extraFields = $derived(activeFields.filter((f) => f.place === 'extra'));
+
+	function hasValue(f: Field, d: Record<string, any> | null): boolean {
+		if (!d) return false;
+		const v = d[f.key];
+		if (f.kind === 'list') return Array.isArray(v) && v.length > 0;
+		if (f.kind === 'mood') return !!(v && (v.label || v.energy));
+		return typeof v === 'string' && v.trim().length > 0;
+	}
+
+	const extraVisible = $derived(extraFields.filter((f) => hasValue(f, data)));
+	const extraSummary = $derived('прочее: ' + extraVisible.map((f) => f.label.toLowerCase()).join(', '));
+
 	function pickVersion(id: number) {
 		// selecting the newest version is the same as "latest": no viewId needed
 		viewId = id === latestId ? null : id;
 	}
+
 	function isPicked(id: number) {
 		return viewId === null ? id === latestId : viewId === id;
-	}
-
-	function extras(): [string, string[]][] {
-		const d = data;
-		if (!d) return [];
-		const groups: [string, string[]][] = [
-			['люди', d.people ?? []],
-			['места', d.places ?? []],
-			['деньги', d.money ?? []],
-			['здоровье', d.health ?? []],
-			['открытые вопросы', d.open ?? []]
-		];
-		return groups.filter((g) => g[1].length > 0);
 	}
 </script>
 
@@ -213,89 +278,81 @@
 
 	{#if data}
 		<div class={running ? 'opacity-50' : ''}>
-			<p class="mt-3 text-[14px] leading-relaxed text-[#e7dfcf]">{data.summary}</p>
-
-			{#if data.topics?.length}
-				<ul class="mt-3 divide-y divide-[#1e272f] border-y border-[#1e272f] text-[12px] leading-snug text-[#bcb6a6]">
-					{#each data.topics as t (t)}
-						<li class="py-1.5">{t}</li>
-					{/each}
-				</ul>
-			{/if}
-
-			{#if data.mood?.label || data.mood?.energy}
-				<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-[#a49e8e]">
-					{#if data.mood?.label}
-						<span>состояние: <span class="text-[#e7dfcf]">{data.mood.label}</span></span>
+			{#each mainFields as f (f.key)}
+				{#if hasValue(f, data)}
+					{#if f.key === 'summary'}
+						<p class="mt-3 text-[14px] leading-relaxed text-[#e7dfcf]">{data[f.key]}</p>
+					{:else if f.kind === 'mood'}
+						<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-[#a49e8e]">
+							{#if data[f.key]?.label}
+								<span>состояние: <span class="text-[#e7dfcf]">{data[f.key].label}</span></span>
+							{/if}
+							{#if data[f.key]?.energy}
+								<span>энергия: <span class="tabular-nums text-[#e7dfcf]">{data[f.key].energy}/5</span></span>
+							{/if}
+						</div>
+					{:else if f.key === 'quote'}
+						<blockquote class="mt-3 border-l-2 border-[#e2674c]/60 pl-3 text-[12px] italic leading-snug text-[#f2ecdd]">
+							«{data[f.key]}»
+						</blockquote>
+					{:else if f.key === 'tasks' && f.kind === 'list'}
+						<div class="mt-5 border-t border-[#26313a] pt-3">
+							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
+							<ul class="mt-2 space-y-1.5">
+								{#each data[f.key] as it (it)}
+									<li>
+										<label class="flex min-h-10 cursor-pointer items-start gap-2.5 py-1.5 text-[13px] leading-snug sm:min-h-0 sm:py-0">
+											<span class="relative mt-0.5 inline-flex size-4 shrink-0">
+												<input
+													type="checkbox"
+													checked={!!tasksDone[it]}
+													onchange={() => toggleTask(it)}
+													class="peer size-4 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a9bb95]"
+												/>
+												<Check size={12} strokeWidth={3} class="pointer-events-none absolute inset-0 m-auto text-[#070a0e] opacity-0 transition-opacity peer-checked:opacity-100" aria-hidden="true" />
+											</span>
+											<span class={tasksDone[it] ? 'text-[#8a8576] line-through' : 'text-[#f2ecdd]'}>{it}</span>
+										</label>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{:else if f.kind === 'list'}
+						<div class="mt-5 border-t border-[#26313a] pt-3">
+							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
+							<ul class="mt-1.5 space-y-1">
+								{#each data[f.key] as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
+							</ul>
+						</div>
+					{:else}
+						<div class="mt-5 border-t border-[#26313a] pt-3">
+							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
+							<p class="mt-1.5 whitespace-pre-line text-[12px] leading-snug text-[#e7dfcf]">{data[f.key]}</p>
+						</div>
 					{/if}
-					{#if data.mood?.energy}
-						<span>энергия: <span class="tabular-nums text-[#e7dfcf]">{data.mood.energy}/5</span></span>
-					{/if}
-				</div>
-			{/if}
-
-			{#if data.quote}
-				<blockquote class="mt-3 border-l-2 border-[#e2674c]/60 pl-3 text-[12px] italic leading-snug text-[#f2ecdd]">
-					«{data.quote}»
-				</blockquote>
-			{/if}
-
-			{#if data.tasks?.length}
-				<div class="mt-5 border-t border-[#26313a] pt-3">
-					<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">задачи</div>
-					<ul class="mt-2 space-y-1.5">
-						{#each data.tasks as it (it)}
-							<li>
-								<label class="flex min-h-10 cursor-pointer items-start gap-2.5 py-1.5 text-[13px] leading-snug sm:min-h-0 sm:py-0">
-									<span class="relative mt-0.5 inline-flex size-4 shrink-0">
-										<input
-											type="checkbox"
-											checked={!!tasksDone[it]}
-											onchange={() => toggleTask(it)}
-											class="peer size-4 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a9bb95]"
-										/>
-										<Check size={12} strokeWidth={3} class="pointer-events-none absolute inset-0 m-auto text-[#070a0e] opacity-0 transition-opacity peer-checked:opacity-100" aria-hidden="true" />
-									</span>
-									<span class={tasksDone[it] ? 'text-[#8a8576] line-through' : 'text-[#f2ecdd]'}>{it}</span>
-								</label>
-							</li>
-						{/each}
-					</ul>
-				</div>
-			{/if}
-
-			{#each [['обещания', data.promises ?? []], ['решения', data.decisions ?? []], ['идеи', data.ideas ?? []]] as g (g[0])}
-				{#if g[1].length}
-					<div class="mt-5 border-t border-[#26313a] pt-3">
-						<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{g[0]}</div>
-						<ul class="mt-1.5 space-y-1">
-							{#each g[1] as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
-						</ul>
-					</div>
 				{/if}
 			{/each}
 
-			{#if data.curious?.length}
-				<div class="mt-5 border-t border-[#26313a] pt-3">
-					<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">необычное</div>
-					<ul class="mt-1.5 space-y-1">
-						{#each data.curious as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
-					</ul>
-				</div>
-			{/if}
-
-			{#if extras().length}
+			{#if extraVisible.length}
 				<details class="mt-5 border-t border-[#26313a] pt-3 text-[12px]">
 					<summary class="cursor-pointer select-none text-[11px] text-[#a49e8e] hover:text-[#bcb6a6] max-sm:py-2.5">
-						люди, места, деньги и прочее
+						{extraSummary}
 					</summary>
 					<div class="mt-3 space-y-4">
-						{#each extras() as g (g[0])}
+						{#each extraVisible as f (f.key)}
 							<div>
-								<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{g[0]}</div>
-								<ul class="mt-1 space-y-1">
-									{#each g[1] as it (it)}<li class="leading-snug text-[#e7dfcf]">{it}</li>{/each}
-								</ul>
+								<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
+								{#if f.kind === 'list'}
+									<ul class="mt-1 space-y-1">
+										{#each data[f.key] as it (it)}<li class="leading-snug text-[#e7dfcf]">{it}</li>{/each}
+									</ul>
+								{:else if f.kind === 'mood'}
+									<p class="mt-1 leading-snug text-[#e7dfcf]">
+										{data[f.key]?.label}{data[f.key]?.energy ? ` · энергия ${data[f.key].energy}/5` : ''}
+									</p>
+								{:else}
+									<p class="mt-1 whitespace-pre-line leading-snug text-[#e7dfcf]">{data[f.key]}</p>
+								{/if}
 							</div>
 						{/each}
 					</div>

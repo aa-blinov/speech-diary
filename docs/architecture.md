@@ -131,6 +131,8 @@ each enrollment and exposes progress in the API (`rating`).
 | GET | `/api/builds?date=YYYY-MM-DD` | build log for the day |
 | GET | `/api/tasks?date=YYYY-MM-DD` | task checkboxes |
 | POST | `/api/tasks` | `{date, text, done}` — tick a task |
+| GET | `/api/settings` | insights structure and prompt templates, defaults, assembled preview |
+| POST | `/api/settings` | `{config}` saves and validates them, `{action:"reset"}` restores defaults |
 | GET | `/api/search?q=...` | substring search across all transcripts, newest first |
 | GET | `/audio/<file>.opus` | serve the original chunk |
 
@@ -146,5 +148,17 @@ Insights, the build log, task checkboxes, versions and voice marks live in
 `diary.db` (SQLite, WAL), not in loose files: a crash costs at most the last
 transaction. Legacy `insights/*.json` files are imported once and the folder is
 renamed to `insights.imported`.
+
+Insights structure and prompts are a JSON document stored in the `settings`
+table (`key = insights_config`). `insights.py` validates it, builds the three
+prompts by replacing `{fields}` (enabled sections with hints and limits) and
+`{schema}` (the JSON schema example), and includes a hash of the settings in
+the day digest. The result cleaner and the merge fallback are driven by the same
+section list, so a custom section is parsed, merged and rendered like a
+built-in one; adding a section the previous result does not have forces a full
+build instead of an incremental update. `summary` is required and has the long
+text limit; `mood`, `quote` and `tasks` keep their special rendering (chips,
+blockquote, checkboxes); other list and text sections render as headed blocks,
+either in the main column or under `прочее`.
 
 Static dashboard files are served from `pc/ui/build`.

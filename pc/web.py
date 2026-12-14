@@ -27,6 +27,7 @@ import numpy as np
 
 import speaker
 import config
+import insights
 import profanity
 import store
 
@@ -757,6 +758,27 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json({"status": "error", "error": str(e)}, 500)
             return
+        if path == "/api/settings":
+            try:
+                req = self._body()
+                if not isinstance(req, dict):
+                    raise ValueError("Настройки должны быть JSON-объектом")
+                if req.get("action") == "reset":
+                    cfg = insights.reset_config()
+                else:
+                    cfg = insights.save_config(req.get("config"))
+                self._json({
+                    "ok": True,
+                    "config": cfg,
+                    "defaults": insights.default_config(),
+                    "preview": insights.prompts_for(cfg),
+                    "hash": insights.config_hash(cfg),
+                })
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 500)
+            return
         if path == "/api/enroll":
             self._enroll()
             return
@@ -969,6 +991,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "bad date"}, 400)
                 return
             self._json({"tasks": store.get_tasks(d) if d else {}})
+            return
+        if path == "/api/settings":
+            cfg = insights.get_config()
+            self._json({
+                "config": cfg,
+                "defaults": insights.default_config(),
+                "preview": insights.prompts_for(cfg),
+                "hash": insights.config_hash(cfg),
+            })
             return
         if path.startswith("/api/"):
             self._json({"error": "not found"}, 404)

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
-	import { X } from 'lucide-svelte';
+	import { Settings, X } from 'lucide-svelte';
+	import SettingsPanel from '#lib/SettingsPanel.svelte';
 	import DateNav from '#lib/DateNav.svelte';
 	import SearchBox from '#lib/SearchBox.svelte';
 	import StatusDot from '#lib/StatusDot.svelte';
@@ -44,6 +45,7 @@
 	let thr = $state(prefs.thr);
 	let mode = $state<'phrases' | 'insights'>(prefs.mode);
 	let busy = $state<string | null>(null);
+	let settingsOpen = $state(false);
 	let tabBtns: Record<string, HTMLButtonElement> = {};
 
 	let qInput = $state('');
@@ -322,7 +324,15 @@
 				<h1 class="hidden shrink-0 text-[15px] font-medium tracking-tight sm:block">Дневник речи</h1>
 				<DateNav day={viewDay} {today} onpick={goDay} />
 				<SearchBox bind:this={searchBox} bind:value={qInput} oninput={onSearchInput} onsubmit={onSearchSubmit} onescape={() => route.view === 'search' && leaveSearch()} />
-				<div class="ml-auto shrink-0 sm:ml-0">
+				<div class="ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0 sm:gap-2">
+					<button
+						onclick={() => (settingsOpen = true)}
+						aria-label="Настройки итогов"
+						title="Настройки структуры и промптов итогов"
+						class="grid size-9 place-items-center rounded text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:size-10"
+					>
+						<Settings size={17} aria-hidden="true" />
+					</button>
 					<StatusDot {st} {err} onrefresh={load} />
 				</div>
 			</div>
@@ -406,4 +416,8 @@
 			</main>
 		{/if}
 	</div>
+
+	{#if settingsOpen}
+		<SettingsPanel day={viewDay} onclose={() => (settingsOpen = false)} />
+	{/if}
 </div>

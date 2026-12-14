@@ -11,6 +11,11 @@ Two ways to build:
 Every successful build is stored as a version, so earlier summaries can be
 flipped through in the dashboard.
 
+The structure (which fields to extract, their hints, order, limits and whether
+they show in the main block or under "прочее") and the three prompt templates
+are stored in `diary.db` and can be changed in the dashboard settings. The
+templates use `{fields}` and `{schema}`, which are filled from the structure.
+
 Usage:
     python insights.py 2026-12-14          # build (or update) the day
     python insights.py 2026-12-14 --full   # ignore the base, rebuild from scratch
@@ -39,59 +44,10 @@ MAX_CHUNKS = 6
 INCR_MAX_LINES = 800
 INCR_MAX_CHARS = 24000
 USER_AGENT = "opencode/2.5.1"
-
-SYSTEM = (
-    "Ты разбираешь личный дневник речи. Тебе дают расшифровку за день, "
-    "иногда с ошибками распознавания и чужими репликами.\n"
-    "Верни строго JSON без markdown и пояснений, по-русски, коротко. "
-    "Не выдумывай факты: если чего-то нет — пустой массив или пустая строка.\n"
-    "Правила:\n"
-    "- summary: 2-3 предложения о том, чем был занят день, без перечисления всего.\n"
-    "- topics: 3-5 коротких тем.\n"
-    "- tasks: только действия, которые человек собирается сделать. Не включай "
-    "вопросы, обрывки, чужие просьбы и то, что уже сделано.\n"
-    "- promises: только то, что человек обещал сделать сам («я сделаю», «позвоню»).\n"
-    "- decisions: только то, что действительно решили.\n"
-    "- ideas: только предложения и задумки, которые обсуждали.\n"
-    "- people: имена людей, о которых говорили (только имена, без описаний).\n"
-    "- places: города, места, заведения, адреса.\n"
-    "- money: суммы, покупки, оплаты, подписки, долги — с числом, если оно было.\n"
-    "- health: сон, самочувствие, симптомы, врачи, спорт.\n"
-    "- open: вопросы, которые остались нерешёнными («надо уточнить», «непонятно»).\n"
-    "- curious: необычное, смешное, странное или удивительное, что человек сказал "
-    "или заметил. Не выдумывай, только реальные цитаты по смыслу.\n"
-    "- quote: одна самая живая или смешная фраза дня, дословно.\n"
-    "- mood: {label: одно слово о состоянии дня, energy: 1-5}.\n"
-    "В каждом списке не больше 5 пунктов, каждый — одна короткая фраза.\n"
-    'Схема: {"summary": "...", "topics": ["..."], "tasks": ["..."], '
-    '"promises": ["..."], "decisions": ["..."], "ideas": ["..."], '
-    '"people": ["..."], "places": ["..."], "money": ["..."], "health": ["..."], '
-    '"open": ["..."], "curious": ["..."], "quote": "...", '
-    '"mood": {"label": "...", "energy": 3}}'
-)
-
-SYSTEM_INCR = (
-    "Ты ведёшь итоги дня по мере поступления речи. На вход приходит JSON: "
-    '"current" — текущие итоги дня, "new" — новые фразы с метками времени.\n'
-    "Обнови итоги, а не пересказывай заново: сохрани всё, что ещё актуально, "
-    "добавь новое, убери дубли и отменённое. Старые задачи, решения, идеи, люди "
-    "и места не выбрасывай без причины.\n"
-    "Верни строго JSON той же схемы (summary, topics, tasks, promises, decisions, "
-    "ideas, people, places, money, health, open, curious, quote, mood), без "
-    "markdown, по-русски, коротко. summary — 2-3 предложения обо всём дне, "
-    "topics — 3-5 тем, в каждом списке не больше 5 пунктов. quote и mood "
-    "обнови по всему дню, а не только по новым фразам."
-)
-
-MERGE = (
-    "Ниже — выжимки из нескольких частей одного дня. Сведи их в один JSON по "
-    "той же схеме: summary, topics, tasks, promises, decisions, ideas, people, "
-    "places, money, health, open, curious, quote, mood. Убери повторы и обрывки, "
-    "в каждом списке оставь не больше 5 самых важных пунктов, ничего не добавляй."
-)
-
-FIELDS = ("topics", "tasks", "promises", "decisions", "ideas",
-          "people", "places", "money", "health", "open", "curious")
+SETTINGS_KEY = "insights_config"
+MAX_FIELDS = 30
+MAX_PROMPT_CHARS = 8000
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 
 MOOD_ENERGY = (1, 5)
 
@@ -103,6 +59,242 @@ class LlmError(Exception):
         self.body = body
         self.retry_after = retry_after
 
+
+def clean_item(s, limit=200):
+    s = re.sub(r"\s+", " ", str(s)).strip(" -•\t")
+    return s[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Structure and prompts (editable from the dashboard)
+
+DEFAULT_FIELDS = [
+    {"key": "summary", "label": "Сводка", "kind": "text", "max": 0,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "2-3 предложения о том, чем был занят день, без перечисления всего."},
+    {"key": "topics", "label": "Темы", "kind": "list", "max": 6,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "3-5 коротких тем."},
+    {"key": "mood", "label": "Настроение", "kind": "mood", "max": 0,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "{label: одно слово о состоянии дня, energy: 1-5}."},
+    {"key": "quote", "label": "Цитата дня", "kind": "text", "max": 0,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "одна самая живая или смешная фраза дня, дословно."},
+    {"key": "tasks", "label": "Задачи", "kind": "list", "max": 5,
+     "place": "main", "enabled": True, "checkboxes": True,
+     "hint": "только действия, которые человек собирается сделать. Не включай "
+             "вопросы, обрывки, чужие просьбы и то, что уже сделано."},
+    {"key": "promises", "label": "Обещания", "kind": "list", "max": 5,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "только то, что человек обещал сделать сам («я сделаю», «позвоню»)."},
+    {"key": "decisions", "label": "Решения", "kind": "list", "max": 5,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "только то, что действительно решили."},
+    {"key": "ideas", "label": "Идеи", "kind": "list", "max": 5,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "только предложения и задумки, которые обсуждали."},
+    {"key": "curious", "label": "Необычное", "kind": "list", "max": 5,
+     "place": "main", "enabled": True, "checkboxes": False,
+     "hint": "необычное, смешное, странное или удивительное, что человек сказал "
+             "или заметил. Не выдумывай, только реальные вещи по смыслу."},
+    {"key": "people", "label": "Люди", "kind": "list", "max": 5,
+     "place": "extra", "enabled": True, "checkboxes": False,
+     "hint": "имена людей, о которых говорили (только имена, без описаний)."},
+    {"key": "places", "label": "Места", "kind": "list", "max": 5,
+     "place": "extra", "enabled": True, "checkboxes": False,
+     "hint": "города, места, заведения, адреса."},
+    {"key": "money", "label": "Деньги", "kind": "list", "max": 5,
+     "place": "extra", "enabled": True, "checkboxes": False,
+     "hint": "суммы, покупки, оплаты, подписки, долги — с числом, если оно было."},
+    {"key": "health", "label": "Здоровье", "kind": "list", "max": 5,
+     "place": "extra", "enabled": True, "checkboxes": False,
+     "hint": "сон, самочувствие, симптомы, врачи, спорт."},
+    {"key": "open", "label": "Открытые вопросы", "kind": "list", "max": 5,
+     "place": "extra", "enabled": True, "checkboxes": False,
+     "hint": "вопросы, которые остались нерешёнными («надо уточнить», «непонятно»)."},
+]
+
+DEFAULT_PROMPTS = {
+    "system": (
+        "Ты разбираешь личный дневник речи. Тебе дают расшифровку за день, "
+        "иногда с ошибками распознавания и чужими репликами.\n"
+        "Верни строго JSON без markdown и пояснений, по-русски, коротко. "
+        "Не выдумывай факты: если чего-то нет — пустой массив или пустая строка.\n"
+        "Правила:\n{fields}\n"
+        "В каждом списке не больше указанного числа пунктов, каждый — одна короткая фраза.\n"
+        "Схема: {schema}"
+    ),
+    "incremental": (
+        "Ты ведёшь итоги дня по мере поступления речи. На вход приходит JSON: "
+        "\"current\" — текущие итоги дня, \"new\" — новые фразы с метками времени.\n"
+        "Обнови итоги, а не пересказывай заново: сохрани всё, что ещё актуально, "
+        "добавь новое, убери дубли и отменённое. Старые пункты не выбрасывай без причины.\n"
+        "Верни строго JSON той же схемы, без markdown, по-русски, коротко.\n"
+        "Поля:\n{fields}\n"
+        "Схема: {schema}\n"
+        "Если в схеме есть summary, quote и mood, обновляй их по всему дню, "
+        "а не только по новым фразам."
+    ),
+    "merge": (
+        "Ниже — выжимки из нескольких частей одного дня. Сведи их в один JSON по "
+        "той же схеме.\n"
+        "Поля:\n{fields}\n"
+        "Схема: {schema}\n"
+        "Убери повторы и обрывки, в каждом списке оставь не больше указанного числа "
+        "самых важных пунктов, ничего не добавляй."
+    ),
+}
+
+DEFAULT_KEYS = {f["key"] for f in DEFAULT_FIELDS}
+
+
+def default_config():
+    return {
+        "fields": [dict(f) for f in DEFAULT_FIELDS],
+        "prompts": dict(DEFAULT_PROMPTS),
+    }
+
+
+def validate_config(cfg):
+    """Normalise a settings payload or raise ValueError with a readable reason."""
+    if not isinstance(cfg, dict):
+        raise ValueError("Настройки должны быть JSON-объектом")
+    fields_in = cfg.get("fields")
+    prompts_in = cfg.get("prompts")
+    if not isinstance(fields_in, list) or not fields_in:
+        raise ValueError("Нужен хотя бы один раздел")
+    if len(fields_in) > MAX_FIELDS:
+        raise ValueError(f"Слишком много разделов: максимум {MAX_FIELDS}")
+    if not isinstance(prompts_in, dict):
+        raise ValueError("Промпты должны быть объектом")
+
+    by_key = {f["key"]: f for f in DEFAULT_FIELDS}
+    fields, seen = [], set()
+    for i, raw in enumerate(fields_in, 1):
+        if not isinstance(raw, dict):
+            raise ValueError(f"Раздел {i}: неверный формат")
+        key = str(raw.get("key") or "").strip().lower()
+        if key in seen:
+            raise ValueError(f"Раздел {i}: ключ {key} уже занят")
+        base = by_key.get(key)
+        if base is None:
+            if not KEY_RE.match(key):
+                raise ValueError(f"Раздел {i}: ключ только латиницей, цифрами и _, например my_section")
+            kind = raw.get("kind") if raw.get("kind") in ("list", "text") else "list"
+        else:
+            kind = base["kind"]
+        if key == "summary" and raw.get("enabled") is False:
+            raise ValueError("Сводку нельзя отключить")
+        label = clean_item(raw.get("label") or (base or {}).get("label", ""), 40)
+        if not label:
+            raise ValueError(f"Раздел {i}: нужно название")
+        hint = clean_item(raw.get("hint") or (base or {}).get("hint", ""), 400)
+        if not hint:
+            raise ValueError(f"Раздел {key}: нужна подсказка для модели")
+        enabled = raw.get("enabled") is not False
+        place = "extra" if raw.get("place") == "extra" else "main"
+        if kind == "list":
+            try:
+                mx = int(raw.get("max", 5))
+            except (TypeError, ValueError):
+                raise ValueError(f"Раздел {key}: максимум пунктов должен быть числом")
+            if mx < 1 or mx > 12:
+                raise ValueError(f"Раздел {key}: максимум пунктов от 1 до 12")
+        else:
+            mx = 0
+        seen.add(key)
+        fields.append({
+            "key": key, "label": label, "kind": kind, "hint": hint, "max": mx,
+            "enabled": enabled, "place": place, "checkboxes": key == "tasks",
+        })
+    if "summary" not in seen:
+        raise ValueError("Раздел summary обязателен: без него нет сводки")
+
+    prompts = {}
+    for name, default in DEFAULT_PROMPTS.items():
+        text = prompts_in.get(name)
+        text = default if text is None or not str(text).strip() else str(text)
+        text = text.replace("\r\n", "\n").strip()
+        if len(text) > MAX_PROMPT_CHARS:
+            raise ValueError(f"Промпт «{name}» слишком длинный: максимум {MAX_PROMPT_CHARS} символов")
+        if "{fields}" not in text and "{schema}" not in text:
+            raise ValueError(
+                f"В промпте «{name}» нет ни {{fields}}, ни {{schema}}: структура не попадёт в запрос"
+            )
+        prompts[name] = text
+    return {"fields": fields, "prompts": prompts}
+
+
+def get_config():
+    raw = store.get_setting(SETTINGS_KEY)
+    if not raw:
+        return default_config()
+    try:
+        return validate_config(json.loads(raw))
+    except Exception:
+        return default_config()
+
+
+def save_config(cfg):
+    norm = validate_config(cfg)
+    store.set_setting(SETTINGS_KEY, json.dumps(norm, ensure_ascii=False))
+    return norm
+
+
+def reset_config():
+    store.delete_setting(SETTINGS_KEY)
+    return default_config()
+
+
+def enabled_fields(cfg):
+    return [f for f in cfg["fields"] if f.get("enabled", True)]
+
+
+def fields_text(fields):
+    lines = []
+    for f in fields:
+        extra = ""
+        if f["kind"] == "list":
+            extra = f" Не больше {f['max']} пунктов."
+        elif f["kind"] == "text":
+            extra = " Одна строка." if f["key"] != "summary" else ""
+        lines.append(f"- {f['key']} ({f['label']}): {f['hint']}{extra}")
+    return "\n".join(lines)
+
+
+def schema_text(fields):
+    obj = {}
+    for f in fields:
+        if f["kind"] == "list":
+            obj[f["key"]] = ["..."]
+        elif f["kind"] == "mood":
+            obj[f["key"]] = {"label": "...", "energy": 3}
+        else:
+            obj[f["key"]] = "..."
+    return json.dumps(obj, ensure_ascii=False)
+
+
+def prompts_for(cfg):
+    fields = enabled_fields(cfg)
+    values = {"{fields}": fields_text(fields), "{schema}": schema_text(fields)}
+    out = {}
+    for name, default in DEFAULT_PROMPTS.items():
+        text = (cfg.get("prompts") or {}).get(name) or default
+        for token, value in values.items():
+            text = text.replace(token, value)
+        out[name] = text
+    return out
+
+
+def config_hash(cfg=None):
+    cfg = cfg or get_config()
+    blob = json.dumps(cfg, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(blob.encode()).hexdigest()[:12]
+
+
+# ---------------------------------------------------------------------------
+# LLM transport
 
 def api_key():
     if config.LLM_KEY:
@@ -194,10 +386,8 @@ def parse_json(text):
     return json.loads(raw)
 
 
-def clean_item(s, limit=200):
-    s = re.sub(r"\s+", " ", str(s)).strip(" -•\t")
-    return s[:limit]
-
+# ---------------------------------------------------------------------------
+# Day text and chunks
 
 def day_lines(date):
     path = config.TRANS / (date + ".jsonl")
@@ -237,81 +427,170 @@ def split_chunks(text, size=CHUNK_CHARS, cap=MAX_CHUNKS):
     return chunks
 
 
+# ---------------------------------------------------------------------------
+# Field-aware merge and clean-up
+
 def _as_list(value):
     if isinstance(value, str):
         return [value]
     return value if isinstance(value, list) else []
 
 
-def merge_local(parts):
-    out = {"summary": "", "quote": "", "mood": {},
-           **{f: [] for f in FIELDS}}
-    summaries = []
+def _text_value(value):
+    if isinstance(value, (str, int, float)):
+        return clean_item(value)
+    return ""
+
+
+def merge_local(parts, cfg):
+    fields = enabled_fields(cfg)
+    out = {}
+    for f in fields:
+        if f["kind"] == "list":
+            out[f["key"]] = []
+        elif f["kind"] == "mood":
+            out[f["key"]] = {}
+        else:
+            out[f["key"]] = ""
     labels, energies = [], []
     for p in parts:
-        if p.get("summary"):
-            summaries.append(clean_item(p["summary"], 400))
-        if p.get("quote") and not out["quote"]:
-            out["quote"] = clean_item(p["quote"], 200)
-        mood = p.get("mood") if isinstance(p.get("mood"), dict) else {}
-        if mood.get("label"):
-            labels.append(clean_item(mood["label"], 40))
-        if isinstance(mood.get("energy"), (int, float)):
-            energies.append(int(mood["energy"]))
-        for field in FIELDS:
-            for item in _as_list(p.get(field)):
-                s = clean_item(item)
-                if s and s not in out[field]:
-                    out[field].append(s)
-    out["summary"] = " ".join(summaries)[:900]
-    if labels or energies:
+        if not isinstance(p, dict):
+            continue
+        for f in fields:
+            key, kind = f["key"], f["kind"]
+            val = p.get(key)
+            if kind == "list":
+                for item in _as_list(val):
+                    if not isinstance(item, (str, int, float)):
+                        continue
+                    s = clean_item(item)
+                    if s and s not in out[key]:
+                        out[key].append(s)
+            elif kind == "mood":
+                mood = val if isinstance(val, dict) else {}
+                if mood.get("label"):
+                    labels.append(clean_item(mood["label"], 40))
+                if isinstance(mood.get("energy"), (int, float)):
+                    energies.append(int(mood["energy"]))
+            else:
+                s = _text_value(val)
+                if not s:
+                    continue
+                if key == "quote":
+                    if not out[key]:
+                        out[key] = s[:200]
+                elif key == "summary":
+                    out[key] = (out[key] + " " + s).strip()[:900]
+                else:
+                    if not out[key]:
+                        out[key] = s[:400]
+                    elif s not in out[key] and len(out[key]) + len(s) + 1 <= 400:
+                        out[key] = out[key] + " " + s
+    if "mood" in out and (labels or energies):
         label = max(set(labels), key=labels.count) if labels else ""
         energy = round(sum(energies) / len(energies)) if energies else None
         out["mood"] = {"label": label, "energy": energy}
     return out
 
 
-def fill_missing(merged, local):
+def fill_missing(merged, local, cfg):
     """Keep the model's merge, but never lose a field the parts did contain."""
     if not isinstance(merged, dict):
         return local
     out = dict(merged)
-    for key in ("summary", "quote"):
-        if not clean_item(out.get(key, "")):
-            out[key] = local.get(key, "")
-    if not (isinstance(out.get("mood"), dict) and out["mood"].get("label")):
-        out["mood"] = local.get("mood") or {}
-    for field in FIELDS:
-        if not _as_list(out.get(field)):
-            out[field] = local.get(field, [])
+    for f in enabled_fields(cfg):
+        key, kind = f["key"], f["kind"]
+        if kind == "list":
+            if not _as_list(out.get(key)):
+                out[key] = local.get(key, [])
+        elif kind == "mood":
+            if not (isinstance(out.get(key), dict) and out[key].get("label")):
+                out[key] = local.get(key) or {}
+        else:
+            val = out.get(key)
+            if not (isinstance(val, (str, int, float)) and clean_item(val)):
+                out[key] = local.get(key, "")
     return out
 
 
-def reduce_parts(parts, key, session, models, log):
+def reduce_parts(parts, key, session, models, log, cfg):
     if len(parts) == 1:
         return parts[0]
+    fields = enabled_fields(cfg)
     trimmed = []
     for p in parts:
-        trimmed.append({
-            "summary": clean_item(p.get("summary", ""), 300),
-            "quote": clean_item(p.get("quote", ""), 160),
-            "mood": p.get("mood") if isinstance(p.get("mood"), dict) else {},
-            **{f: [clean_item(x, 160) for x in _as_list(p.get(f))[:6]] for f in FIELDS},
-        })
-    local = merge_local(trimmed)
+        item = {}
+        for f in fields:
+            k, kind = f["key"], f["kind"]
+            if kind == "list":
+                item[k] = [clean_item(x, 160) for x in _as_list(p.get(k))[:8]]
+            elif kind == "mood":
+                item[k] = p.get(k) if isinstance(p.get(k), dict) else {}
+            else:
+                item[k] = clean_item(p.get(k, ""), 300)
+        trimmed.append(item)
+    local = merge_local(trimmed, cfg)
     packed = json.dumps(trimmed, ensure_ascii=False)
     if len(packed) <= INCR_MAX_CHARS:
         try:
+            merge_prompt = prompts_for(cfg)["merge"]
             text, _ = ask(
-                [{"role": "system", "content": MERGE},
+                [{"role": "system", "content": merge_prompt},
                  {"role": "user", "content": packed}],
                 key, session, models, log,
             )
-            return fill_missing(parse_json(text), local)
+            return fill_missing(parse_json(text), local, cfg)
         except Exception as e:
             log.append({"merge": "failed", "error": str(e)[:200]})
     return local
 
+
+def _clean(data, cfg):
+    if not isinstance(data, dict):
+        data = {}
+    cleaned = {}
+    short_ok = {"topics", "people", "places"}
+    for f in enabled_fields(cfg):
+        key, kind = f["key"], f["kind"]
+        if kind == "list":
+            seen, items = set(), []
+            for item in _as_list(data.get(key)):
+                if not isinstance(item, (str, int, float)):
+                    continue
+                s = clean_item(item)
+                low = s.lower()
+                if not s or low in seen:
+                    continue
+                if key in DEFAULT_KEYS and key not in short_ok:
+                    if len(s) < 10 or re.match(r"^(да|нет|ок|окей|угу|ага)[,!.]?\s", low):
+                        continue
+                elif len(s) < 2:
+                    continue
+                seen.add(low)
+                items.append(s)
+            limit = int(f.get("max") or 5)
+            cleaned[key] = items[:max(1, limit)]
+        elif kind == "mood":
+            mood = data.get(key) if isinstance(data.get(key), dict) else {}
+            label = clean_item(mood.get("label", ""), 40)
+            try:
+                energy = int(mood.get("energy"))
+            except (TypeError, ValueError):
+                energy = None
+            if energy is not None:
+                energy = min(MOOD_ENERGY[1], max(MOOD_ENERGY[0], energy))
+            cleaned[key] = {"label": label, "energy": energy}
+        else:
+            limit = 900 if key == "summary" else 220 if key == "quote" else 400
+            val = clean_item(data.get(key, ""), limit) if isinstance(data.get(key), (str, int, float)) else ""
+            if key == "quote":
+                val = val.strip(" «»\"'")
+            cleaned[key] = val
+    return cleaned
+
+
+# ---------------------------------------------------------------------------
+# Locks, digest and build
 
 def acquire_lock():
     try:
@@ -338,8 +617,11 @@ def release_lock():
         pass
 
 
-def digest_of(text):
-    return hashlib.sha1((text + "|" + ",".join(config.LLM_MODELS)).encode()).hexdigest()
+def digest_of(text, cfg=None):
+    """Text + model chain + structure/prompt hash: changing settings forces a rebuild."""
+    return hashlib.sha1(
+        (text + "|" + ",".join(config.LLM_MODELS) + "|" + config_hash(cfg)).encode()
+    ).hexdigest()
 
 
 def needs(date, force=False):
@@ -368,48 +650,16 @@ def build(date, force=False, full=False):
         release_lock()
 
 
-def _clean(data):
-    if not isinstance(data, dict):
-        data = {}
-    cleaned = {"summary": clean_item(data.get("summary", ""), 900)}
-    short_ok = {"topics", "people", "places"}
-    for field in FIELDS:
-        seen, items = set(), []
-        for item in _as_list(data.get(field)):
-            if not isinstance(item, (str, int, float)):
-                continue
-            s = clean_item(item)
-            low = s.lower()
-            if not s or low in seen:
-                continue
-            min_len = 2 if field in short_ok else 10
-            if field not in short_ok and re.match(r"^(да|нет|ок|окей|угу|ага)[,!.]?\s", low):
-                continue
-            if len(s) < min_len:
-                continue
-            seen.add(low)
-            items.append(s)
-        cleaned[field] = items[:6 if field == "topics" else 5]
-    cleaned["quote"] = clean_item(data.get("quote", ""), 220).strip(" «»\"'")
-    mood = data.get("mood") if isinstance(data.get("mood"), dict) else {}
-    label = clean_item(mood.get("label", ""), 40)
-    try:
-        energy = int(mood.get("energy"))
-    except (TypeError, ValueError):
-        energy = None
-    if energy is not None:
-        energy = min(MOOD_ENERGY[1], max(MOOD_ENERGY[0], energy))
-    cleaned["mood"] = {"label": label, "energy": energy}
-    return cleaned
-
-
 def _build(date, force=False, full=False):
     lines = day_lines(date)
     text = "\n".join(lines)
     if len(text) < 400:
         return {"status": "empty", "date": date}
 
-    digest = digest_of(text)
+    cfg = get_config()
+    prompts = prompts_for(cfg)
+    fields = enabled_fields(cfg)
+    digest = digest_of(text, cfg)
     cached = store.get_insight(date) or {}
     if not force and cached.get("hash") == digest and cached.get("status") == "ok":
         return cached
@@ -421,10 +671,14 @@ def _build(date, force=False, full=False):
 
     covered_now = len(lines)
     covered_prev = int(cached.get("covered") or 0) if cached.get("status") == "ok" else 0
+    cached_data = cached.get("data") if isinstance(cached.get("data"), dict) else {}
+    # a new section or a changed field set needs a clean full build
+    schema_ok = {f["key"] for f in fields}.issubset(set(cached_data.keys()))
     can_incremental = (
         not full
         and cached.get("status") == "ok"
-        and bool(cached.get("data"))
+        and bool(cached_data)
+        and schema_ok
         and 0 < covered_prev < covered_now
         and covered_now - covered_prev <= INCR_MAX_LINES
     )
@@ -444,7 +698,7 @@ def _build(date, force=False, full=False):
             payload = json.dumps({"current": cached.get("data"), "new": new_part}, ensure_ascii=False)
             try:
                 answer, model = ask(
-                    [{"role": "system", "content": SYSTEM_INCR},
+                    [{"role": "system", "content": prompts["incremental"]},
                      {"role": "user", "content": payload}],
                     key, session, config.LLM_MODELS, log,
                 )
@@ -463,7 +717,7 @@ def _build(date, force=False, full=False):
                 for attempt in range(2):
                     try:
                         answer, model = ask(
-                            [{"role": "system", "content": SYSTEM},
+                            [{"role": "system", "content": prompts["system"]},
                              {"role": "user", "content": chunk}],
                             key, session, config.LLM_MODELS, log,
                         )
@@ -477,9 +731,9 @@ def _build(date, force=False, full=False):
                 parts.append(part)
                 if i < len(chunks) - 1:
                     time.sleep(config.LLM_DELAY)
-            data = reduce_parts(parts, key, session, config.LLM_MODELS, log)
+            data = reduce_parts(parts, key, session, config.LLM_MODELS, log, cfg)
 
-        cleaned = _clean(data)
+        cleaned = _clean(data, cfg)
         store.put_insight(date, digest, "ok", model, cleaned, log[-6:],
                           covered=covered_now, kind=kind)
         store.add_version(date, time.time(), model, digest, cleaned,
