@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { Check } from 'lucide-svelte';
 	import type { Build, Insights } from './types';
 	import { hhmmss } from './format';
 
@@ -246,12 +247,15 @@
 						{#each data.tasks as it (it)}
 							<li>
 								<label class="flex min-h-10 cursor-pointer items-start gap-2.5 py-1.5 text-[13px] leading-snug sm:min-h-0 sm:py-0">
-									<input
-										type="checkbox"
-										checked={!!tasksDone[it]}
-										onchange={() => toggleTask(it)}
-										class="mt-0.5 size-4 shrink-0 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a9bb95]"
-									/>
+									<span class="relative mt-0.5 inline-flex size-4 shrink-0">
+										<input
+											type="checkbox"
+											checked={!!tasksDone[it]}
+											onchange={() => toggleTask(it)}
+											class="peer size-4 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a9bb95]"
+										/>
+										<Check size={12} strokeWidth={3} class="pointer-events-none absolute inset-0 m-auto text-[#070a0e] opacity-0 transition-opacity peer-checked:opacity-100" aria-hidden="true" />
+									</span>
 									<span class={tasksDone[it] ? 'text-[#8a8576] line-through' : 'text-[#f2ecdd]'}>{it}</span>
 								</label>
 							</li>

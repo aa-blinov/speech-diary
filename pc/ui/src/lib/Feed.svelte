@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { Switch } from 'bits-ui';
+	import { ArrowUp, Info, LoaderCircle, UserRoundCheck, UserRoundX } from 'lucide-svelte';
 	import Popover from './Popover.svelte';
 	import type { Item, Jump, State } from './types';
 	import { inview } from './inview';
@@ -266,13 +267,16 @@
 					aria-label="Как работает определение голоса"
 					class="flex items-center gap-1.5 text-[11px] sm:ml-auto max-sm:min-h-10 {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'} transition hover:text-[#f2ecdd]"
 				>
-					<span class="grid size-4 place-items-center rounded-full border border-current text-[9px] leading-none">i</span>
 					{#if st?.rating?.running}
+						<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
 						считаю близость {st.rating.done}/{st.rating.total}
-					{:else if st?.profile}
-						профиль голоса есть
 					{:else}
-						профиль не задан
+						<Info size={14} aria-hidden="true" />
+						{#if st?.profile}
+							профиль голоса есть
+						{:else}
+							профиль не задан
+						{/if}
 					{/if}
 				</button>
 			{/snippet}
@@ -307,7 +311,9 @@
 
 	{#if pendingNew}
 		<div class="sticky top-11 z-10 sm:top-14 flex justify-center py-1.5">
-			<button onclick={reload} class="border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10 max-sm:min-h-10 max-sm:px-4">новые фразы ↑</button>
+			<button onclick={reload} class="inline-flex items-center gap-1.5 border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10 max-sm:min-h-10 max-sm:px-4">
+				новые фразы <ArrowUp size={13} aria-hidden="true" />
+			</button>
 		</div>
 	{/if}
 
@@ -358,9 +364,14 @@
 							aria-pressed={x.mark === 'me'}
 							aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
 							title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
-							class="shrink-0 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#cfe0b8] disabled:opacity-50 max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#cfe0b8]' : 'border-transparent text-[#bcb6a6] hover:text-[#cfe0b8]'}"
+							class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#dcebc8] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/70 bg-[#a9bb95]/20 text-[#dcebc8]' : 'border-transparent text-[#bcb6a6] hover:text-[#dcebc8]'}"
 						>
-							{busy === x.t0 ? '…' : x.mark === 'me' ? 'это я ✓' : 'это я'}
+							{#if busy === x.t0}
+								<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
+							{:else}
+								<UserRoundCheck size={14} strokeWidth={x.mark === 'me' ? 2.4 : 1.8} aria-hidden="true" />
+							{/if}
+							<span>это я</span>
 						</button>
 						<button
 							onclick={() => onenroll(x, true)}
@@ -368,9 +379,14 @@
 							aria-pressed={x.mark === 'neg'}
 							aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
 							title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
-							class="shrink-0 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:inline-flex max-sm:min-h-10 max-sm:min-w-10 max-sm:items-center max-sm:justify-center max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/60 bg-[#e08a78]/15 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
+							class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/70 bg-[#e08a78]/20 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
 						>
-							{busy === x.t0 ? '…' : x.mark === 'neg' ? 'не я ✓' : 'не я'}
+							{#if busy === x.t0}
+								<LoaderCircle size={13} class="animate-spin" aria-hidden="true" />
+							{:else}
+								<UserRoundX size={13} strokeWidth={x.mark === 'neg' ? 2.4 : 1.8} aria-hidden="true" />
+							{/if}
+							<span>не я</span>
 						</button>
 					</li>
 				{/each}

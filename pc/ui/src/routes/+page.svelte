@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, tick, untrack } from 'svelte';
+	import { X } from 'lucide-svelte';
 	import DateNav from '#lib/DateNav.svelte';
 	import SearchBox from '#lib/SearchBox.svelte';
 	import StatusDot from '#lib/StatusDot.svelte';
@@ -334,7 +335,7 @@
 	{#if markErr}
 		<div role="alert" class="flex items-center gap-3 border-b border-[#e2674c]/30 bg-[#e2674c]/10 px-4 py-2 text-[12px] text-[#e08a78] sm:px-6">
 			<span class="min-w-0 flex-1">{markErr}</span>
-			<button onclick={() => (markErr = '')} aria-label="Скрыть сообщение" class="shrink-0 px-2 text-[#f2ecdd] max-sm:min-h-10">×</button>
+			<button onclick={() => (markErr = '')} aria-label="Скрыть сообщение" class="inline-flex shrink-0 items-center justify-center text-[#f2ecdd] max-sm:min-h-10 max-sm:min-w-10"><X size={16} aria-hidden="true" /></button>
 		</div>
 	{/if}
 
