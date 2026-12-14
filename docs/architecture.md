@@ -115,19 +115,49 @@ second watcher does not steal the lock. `state.json` is replaced atomically.
 
 ## Voice profile and recompute
 
-CAM++ (`campplus.onnx`, sherpa-onnx) computes an embedding per segment.
-"это я" appends the vector to `voice_pos.npy`; the profile is the normalised
-mean of those vectors. "не я" appends to `voice_neg.npy` and only informs the
-suggested threshold. Similarity is the cosine between profile and segment.
-Each mark is stored in `voice_marks` in `diary.db` and returned on feed rows.
+CAM++ (`campplus.onnx`, sherpa-onnx) computes a 192-float embedding per
+segment. Vectors are stored in `voice_embeddings` in `diary.db`, keyed by
+`(file, start_ms, end_ms)` relative to the chunk (`voicecache.py`), for every
+phrase the pipeline or rerate embeds. "это я" appends the vector to
+`voice_pos.npy`; the profile is the normalised mean of those vectors. "не я"
+appends to `voice_neg.npy` and only informs the suggested threshold. Similarity
+is the cosine between profile and segment; `speaker.load_profile()` and
+`suggest_threshold()` are cached by file mtime/size.
 
 The pipeline can only write `sim` for segments it transcribes *after* the
-profile exists. `rerate.py` fills in the rest: it walks every transcript file,
-decodes each chunk once, computes new scores, then merges only those `sim`
-fields into the current day file while holding `pipeline.lock`. Rows appended
-by the watcher during the run are kept. When no profile exists, rerate removes
-all `sim` values instead. `web.py` starts it in a background process after
-each enrollment and exposes progress in the API (`rating`).
+profile exists. `rerate.py` fills in the rest: it loads cached vectors, decodes
+only chunks that still have uncached rows (into a temporary folder, removed at
+once), embeds the missing phrases, then merges only changed `sim` fields into
+the current day file while holding `pipeline.lock`. Rows appended by the
+watcher during the run are kept. When no profile exists, rerate removes all
+`sim` values instead. `web.py` starts it in a background process after each
+enrollment and exposes progress in the API (`rating`); marking a phrase uses
+the cached vector too, so no WAV cache is needed.
+
+## Search index and caches
+
+FTS5's `unicode61` tokenizer has no Russian stemming, so `searchindex.py`
+stores each row as space-joined stems (`textsearch.stem`) in `search_fts` and
+queries each stem as a prefix token (`"stem"*`), which is the same rule as the
+linear scanner. `search_days` keeps each transcript file's `(mtime_ns, size)`;
+only changed files are re-indexed, so pipeline appends, text edits and hidden
+rows are reflected on the next query. `web.search_transcripts` falls back to
+the old scan when FTS5 is unavailable. Archive Q&A retrieves candidates with
+an OR query ordered by BM25 before applying the stem-count score.
+
+`/api/state` polls every 5 seconds, so parsed day rows are cached per file
+`(mtime_ns, size)`, `state.json` and the pipeline log tail by mtime/size, and
+the chunk list for one second. `pipeline.py` keeps a live chunk in-process and
+uses `ProcessPoolExecutor` workers (up to 3, `asr_workers=0` auto) only for a
+backlog of 6+ waiting chunks.
+
+LLM calls fall back model-to-model without sleeping inside a round, wait once
+between rounds (honouring `Retry-After`, capped, plus jitter), and keep
+`llm_ranking` in `settings`: last successful model first, fresh models in
+configured order, recently failed ones last. Before a day is sent to the
+model, `compact_lines` drops filler-only lines and glues a short (<=2 words)
+reply to its neighbour within two minutes; raw lines and `covered` counts stay
+unchanged so incremental builds remain anchored to the raw day.
 
 ## API
 

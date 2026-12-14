@@ -20,19 +20,18 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-import numpy as np
 
 import speaker
 import config
 import insights
 import mobile
 import profanity
+import searchindex
 import segments
 import store
 import textsearch
+import voicecache
 
 AUDIO = str(config.AUDIO)
 TRANS = str(config.TRANS)
@@ -41,12 +40,11 @@ PIPELINE_LOG = str(config.PIPELINE_LOG)
 ST_CONFIG = str(config.SYNCTHING_CONFIG)
 ST_API = config.SYNCTHING_API
 PHONE_ID = config.PHONE_ID
-CACHE = str(config.CACHE)
-FFMPEG = config.FFMPEG
 BUILD = str(config.UI_BUILD)
 PHONE_OFFSET = str(config.PHONE_OFFSET)
 ADB = config.ADB
 SERIAL = config.SERIAL
+WEB_LOCK = config.ROOT / "web.lock"
 
 _status_cache = {"at": 0.0, "val": None, "fail_until": 0.0}
 _status_lock = threading.Lock()
@@ -145,11 +143,19 @@ def st_connected():
     return val
 
 
+_audio_cache = {"at": 0.0, "val": []}
+AUDIO_POLL_TTL = 1.0
+
+
 def audio_files():
+    """Chunk list, cached for a second: /api/state polls every 5 s."""
+    now = time.time()
+    if now - _audio_cache["at"] < AUDIO_POLL_TTL:
+        return _audio_cache["val"]
     try:
         names = [n for n in os.listdir(AUDIO) if NAME_RE.match(n)]
     except OSError:
-        return []
+        names = []
     out = []
     for n in names:
         try:
@@ -158,50 +164,114 @@ def audio_files():
             continue
         out.append({"name": n, "size": st.st_size, "mtime": st.st_mtime})
     out.sort(key=lambda x: x["name"])
+    _audio_cache["at"] = time.time()
+    _audio_cache["val"] = out
     return out
+
+
+_done_cache = {"key": None, "val": set()}
 
 
 def done_files():
     try:
-        with open(STATE, encoding="utf-8") as f:
-            return set(json.load(f))
-    except Exception:
+        st = os.stat(STATE)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
         return set()
+    if _done_cache["key"] == key:
+        return _done_cache["val"]
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            data = set(json.load(f))
+    except Exception:
+        data = set()
+    _done_cache["key"] = key
+    _done_cache["val"] = data
+    return data
+
+
+_seg_cache = {}
+_seg_lock = threading.Lock()
+SEG_CACHE_DAYS = 90
+
+
+def _day_segments_all(date):
+    """All parseable rows of a day, cached until the file's mtime/size changes."""
+    p = os.path.join(TRANS, date + ".jsonl")
+    try:
+        st = os.stat(p)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return []
+    with _seg_lock:
+        hit = _seg_cache.get(date)
+    if hit and hit[0] == key:
+        return hit[1]
+    segs = []
+    try:
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    o = json.loads(line)
+                    t0 = dt.datetime.fromisoformat(o["start"])
+                    t1 = dt.datetime.fromisoformat(o["end"])
+                except Exception:
+                    continue
+                text = (o.get("text") or "").strip()
+                # rows without a single letter or digit are silence artefacts;
+                # dropping them here keeps /api/day.total equal to state.segments
+                if not re.search(r"[0-9A-Za-zА-Яа-яЁё]", text):
+                    continue
+                segs.append({"t0": t0, "t1": t1, "text": text,
+                             "hidden": bool(o.get("hidden")),
+                             "file": o.get("file", ""), "sim": o.get("sim")})
+    except OSError:
+        segs = []
+    segs.sort(key=lambda s: s["t0"])
+    with _seg_lock:
+        if len(_seg_cache) >= SEG_CACHE_DAYS and date not in _seg_cache:
+            try:
+                _seg_cache.pop(next(iter(_seg_cache)))
+            except StopIteration:
+                pass
+        _seg_cache[date] = (key, segs)
+    return segs
 
 
 def load_segments(date, include_hidden=False):
-    p = os.path.join(TRANS, date + ".jsonl")
-    if not os.path.exists(p):
-        return []
-    segs = []
-    with open(p, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                o = json.loads(line)
-                t0 = dt.datetime.fromisoformat(o["start"])
-                t1 = dt.datetime.fromisoformat(o["end"])
-            except Exception:
-                continue
-            text = (o.get("text") or "").strip()
-            hidden = bool(o.get("hidden"))
-            if hidden and not include_hidden:
-                continue
-            # rows without a single letter or digit are silence artefacts;
-            # dropping them here keeps /api/day.total equal to state.segments
-            if not re.search(r"[0-9A-Za-zА-Яа-яЁё]", text):
-                continue
-            segs.append({"t0": t0, "t1": t1, "text": text, "hidden": hidden,
-                         "file": o.get("file", ""), "sim": o.get("sim")})
-    segs.sort(key=lambda s: s["t0"])
-    return segs
+    segs = _day_segments_all(date)
+    if include_hidden:
+        return list(segs)
+    return [s for s in segs if not s["hidden"]]
 
 
 def dates_available():
     ds = [os.path.basename(p)[:-6] for p in glob.glob(os.path.join(TRANS, "*.jsonl"))]
     return sorted(d for d in ds if DATE_RE.match(d))
+
+
+def _search_cutoff(days):
+    if not days:
+        return None
+    try:
+        return (dt.date.fromisoformat(phone_today())
+                - dt.timedelta(days=int(days) - 1)).isoformat()
+    except Exception:
+        return None
+
+
+def _format_hit(date, start_ts, text, shift):
+    try:
+        t = dt.datetime.fromisoformat(start_ts).strftime("%H:%M:%S")
+        if shift:
+            t = (dt.datetime.fromisoformat(start_ts)
+                 + dt.timedelta(minutes=shift)).strftime("%H:%M:%S")
+    except Exception:
+        return None
+    return {"date": date, "t": t, "text": text}
 
 
 def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0, days=None):
@@ -211,18 +281,31 @@ def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0, days=No
     with AND. Hidden rows are skipped. `days` limits the search to the last N
     days ending today (phone date). `shift` moves the reported time of day the
     same way /api/day does.
+
+    Served from the SQLite FTS5 index (`searchindex`); if FTS5 is not
+    available in this Python build, falls back to the linear scan.
     """
+    q = (term or "").strip()
+    if len(q) < 2 or not textsearch.query_stems(q):
+        return [], 0
+    if max_scan is None:
+        res = searchindex.search(q, offset, limit, _search_cutoff(days))
+        if res is not None:
+            hits = []
+            for date, start_ts, text in res[0]:
+                hit = _format_hit(date, start_ts, text, shift)
+                if hit:
+                    hits.append(hit)
+            return hits, res[1]
+    return _scan_search(q, offset, limit, max_scan=max_scan, shift=shift, days=days)
+
+
+def _scan_search(term, offset=0, limit=50, max_scan=None, shift=0, days=None):
     q = (term or "").strip()
     stems = textsearch.query_stems(q)
     if len(q) < 2 or not stems:
         return [], 0
-    cutoff = None
-    if days:
-        try:
-            cutoff = (dt.date.fromisoformat(phone_today())
-                      - dt.timedelta(days=int(days) - 1)).isoformat()
-        except Exception:
-            cutoff = None
+    cutoff = _search_cutoff(days)
     hits = []
     total = 0
     for path in sorted(glob.glob(os.path.join(TRANS, "*" + ".jsonl")), reverse=True):
@@ -253,22 +336,24 @@ def search_transcripts(term, offset=0, limit=50, max_scan=None, shift=0, days=No
         found.sort(key=lambda x: x[0], reverse=True)
         for start_ts, text in found:
             if offset <= total < offset + limit:
-                try:
-                    t = dt.datetime.fromisoformat(start_ts).strftime("%H:%M:%S")
-                    if shift:
-                        t = (dt.datetime.fromisoformat(start_ts)
-                             + dt.timedelta(minutes=shift)).strftime("%H:%M:%S")
-                except Exception:
-                    continue
-                hits.append({"date": date, "t": t, "text": text})
+                hit = _format_hit(date, start_ts, text, shift)
+                if hit:
+                    hits.append(hit)
             total += 1
             if max_scan and total >= max_scan:
                 return hits, total
     return hits, total
 
 
+_tail_cache = {"key": None, "val": []}
+
+
 def tail(path, n=8):
     try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size, n)
+        if _tail_cache["key"] == key:
+            return _tail_cache["val"]
         data = open(path, "rb").read()
     except OSError:
         return []
@@ -282,26 +367,9 @@ def tail(path, n=8):
                 continue
         else:
             out.append(b.decode("utf-8", "replace"))
+    _tail_cache["key"] = key
+    _tail_cache["val"] = out
     return out
-
-
-def wav_for(name):
-    os.makedirs(CACHE, exist_ok=True)
-    out = os.path.join(CACHE, name + ".wav")
-    if os.path.exists(out):
-        return out
-    src = os.path.join(AUDIO, name)
-    r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
-                        "-ar", "16000", "-ac", "1", out], capture_output=True)
-    return out if r.returncode == 0 and os.path.exists(out) else None
-
-
-def slice_audio(wav, t0, t1):
-    with wave.open(wav, "rb") as w:
-        sr = w.getframerate()
-        w.setpos(max(0, int(t0 * sr)))
-        raw = w.readframes(max(0, int((t1 - t0) * sr)))
-    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def phone_offset():
@@ -1081,15 +1149,32 @@ class Handler(BaseHTTPRequestHandler):
                 start_rerate()
                 self._json({"ok": True, "mark": None, "threshold": speaker.suggest_threshold()})
                 return
-            wav = wav_for(name)
-            if not wav:
-                self._json({"ok": False, "error": "decode"}, 400)
-                return
-            samples = slice_audio(wav, a, b)
-            v = speaker.embed(samples)
+            key = None
+            if req.get("a") is not None and req.get("b") is not None:
+                key = voicecache.key_for_seconds(name, a, b)
+            elif isinstance(req.get("start"), str) and isinstance(req.get("end"), str):
+                key = voicecache.offsets(req["start"], req["end"], name)
+            v = None
+            if key:
+                try:
+                    v = voicecache.load([key]).get(key)
+                except Exception:
+                    v = None
             if v is None:
-                self._json({"ok": False, "error": "short"}, 400)
-                return
+                samples = voicecache.decode_chunk(name)
+                if samples is None:
+                    self._json({"ok": False, "error": "decode"}, 400)
+                    return
+                seg = voicecache.slice_samples(samples, int(round(a * 1000)), int(round(b * 1000)))
+                v = speaker.embed(seg) if seg is not None else None
+                if v is None:
+                    self._json({"ok": False, "error": "short"}, 400)
+                    return
+                if key:
+                    try:
+                        voicecache.save_arrays([(key, v)])
+                    except Exception:
+                        pass
             if existing:
                 speaker.remove_at(existing["kind"], existing["idx"])
                 store.delete_mark(name, off)
@@ -1339,22 +1424,67 @@ class Handler(BaseHTTPRequestHandler):
         cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
         self._send_bytes(data, ctype, cache=cache)
 
+def acquire_web_lock():
+    """Single dashboard instance: a second launch exits with code 3."""
+    for _ in range(2):
+        try:
+            fd = os.open(str(WEB_LOCK), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                owner = int(WEB_LOCK.read_text(encoding="utf-8").strip() or "0")
+            except Exception:
+                owner = 0
+            if owner and config.pid_alive(owner):
+                return False
+            try:
+                os.remove(WEB_LOCK)
+            except OSError:
+                return False
+        except OSError:
+            return False
+    return False
+
+
+def release_web_lock():
+    try:
+        os.remove(str(WEB_LOCK))
+    except OSError:
+        pass
+
+
 def main():
+    config.open_log()
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8090)
     args = ap.parse_args()
+    if not acquire_web_lock():
+        print("another dashboard is already running")
+        return 3
     try:
-        store.migrate_json()
-        store.seed_versions()
-    except Exception:
+        try:
+            store.migrate_json()
+            store.seed_versions()
+        except Exception:
+            pass
+        try:
+            srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+        except OSError as e:
+            print(f"cannot listen on port {args.port}: {e}")
+            return 3
+        print(f"dashboard on http://0.0.0.0:{args.port}", flush=True)
+        srv.serve_forever()
+    except KeyboardInterrupt:
         pass
-    srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    print(f"dashboard on http://0.0.0.0:{args.port}")
-    srv.serve_forever()
+    finally:
+        release_web_lock()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)
 
 
 

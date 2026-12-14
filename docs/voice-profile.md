@@ -39,11 +39,15 @@ reconstructed from them.
 ## Scores appear retroactively
 
 The pipeline only writes `sim` for phrases transcribed after the profile exists.
-Enrolling starts `rerate.py`, which decodes each chunk once and merges fresh
-scores into the current transcript files under the pipeline lock. Only the
-`sim` field of the computed rows is changed; rows appended by the watcher while
-it runs are kept. A day of speech takes about 30 seconds; the dashboard shows
-"считаю близость 120/475" while it runs.
+Each phrase's CAM++ vector is cached in `voice_embeddings` in `diary.db` keyed
+by chunk and millisecond offsets. Enrolling starts `rerate.py`, which loads
+those vectors and only decodes chunks with uncached rows (into temporary files
+that are deleted at once), then merges changed `sim` values into the current
+transcript files under the pipeline lock. Rows appended by the watcher while it
+runs are kept. The first pass over an existing archive embeds the missing
+phrases (about a minute and a half for 3500 phrases); after that a mark is just
+a dot product per phrase and typically finishes in under a second. The
+dashboard shows "считаю близость 120/475" while a pass runs.
 
 After a reset the script removes every stale `sim` value, because no profile
 means no score.

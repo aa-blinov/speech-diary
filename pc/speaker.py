@@ -59,12 +59,34 @@ def _append(path, vec):
     return len(arr) - 1
 
 
+def _file_sig(*paths):
+    sig = []
+    for path in paths:
+        try:
+            st = os.stat(path)
+            sig.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append(None)
+    return tuple(sig)
+
+
+_profile_cache = {"sig": None, "vec": None}
+_threshold_cache = {"sig": None, "value": None}
+
+
 def load_profile():
-    if os.path.exists(PROFILE):
+    """Normalised voice vector, cached until the profile files change."""
+    sig = _file_sig(PROFILE)
+    if _profile_cache["sig"] == sig:
+        return _profile_cache["vec"]
+    vec = None
+    if sig[0] is not None:
         v = np.load(PROFILE)
         n = np.linalg.norm(v)
-        return v / n if n > 0 else None
-    return None
+        vec = v / n if n > 0 else None
+    _profile_cache["sig"] = sig
+    _profile_cache["vec"] = vec
+    return vec
 
 
 def save_profile(vec):
@@ -126,6 +148,16 @@ def _sims(vectors, profile):
 
 def suggest_threshold():
     """A threshold between the weakest "me" and the strongest "not me"."""
+    sig = _file_sig(PROFILE, POS, NEG)
+    if _threshold_cache["sig"] == sig:
+        return _threshold_cache["value"]
+    value = _suggest_threshold()
+    _threshold_cache["sig"] = sig
+    _threshold_cache["value"] = value
+    return value
+
+
+def _suggest_threshold():
     profile = load_profile()
     if profile is None:
         return None
@@ -156,7 +188,11 @@ def reset():
 def similarity(vec):
     if vec is None:
         return None
-    p = load_profile()
-    if p is None:
+    return similarity_to(load_profile(), vec)
+
+
+def similarity_to(profile, vec):
+    """Cosine similarity to a preloaded profile (both vectors are normalised)."""
+    if vec is None or profile is None:
         return None
-    return float(np.dot(p, vec))
+    return float(np.dot(profile, vec))

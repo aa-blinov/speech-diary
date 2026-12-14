@@ -68,6 +68,21 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT,
     at    REAL
 );
+CREATE TABLE IF NOT EXISTS voice_embeddings (
+    file  TEXT NOT NULL,
+    a     INTEGER NOT NULL,
+    b     INTEGER NOT NULL,
+    model TEXT,
+    dim   INTEGER,
+    vec   BLOB NOT NULL,
+    at    REAL,
+    PRIMARY KEY (file, a, b)
+);
+CREATE TABLE IF NOT EXISTS search_days (
+    date     TEXT PRIMARY KEY,
+    mtime_ns INTEGER,
+    size     INTEGER
+);
 """
 
 _ready = False
@@ -349,3 +364,41 @@ def reindex_marks(kind, removed_idx):
 def clear_marks():
     with conn() as c:
         c.execute("DELETE FROM voice_marks")
+
+
+def get_embeddings(keys):
+    """Cached CAM++ vectors for (file, off_a_ms, off_b_ms) keys: {key: bytes}."""
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        return {}
+    out = {}
+    with conn() as c:
+        for i in range(0, len(keys), 300):
+            part = keys[i:i + 300]
+            values = ",".join("(?,?,?)" for _ in part)
+            params = [x for k in part for x in k]
+            rows = c.execute(
+                "SELECT file, a, b, vec FROM voice_embeddings "
+                "WHERE (file, a, b) IN (VALUES %s)" % values,
+                params,
+            ).fetchall()
+            for r in rows:
+                out[(r["file"], r["a"], r["b"])] = bytes(r["vec"])
+    return out
+
+
+def put_embeddings(items):
+    """items: [((file, off_a_ms, off_b_ms), model, dim, bytes), ...]."""
+    items = list(items)
+    if not items:
+        return 0
+    now = time.time()
+    with conn() as c:
+        c.executemany(
+            "INSERT INTO voice_embeddings(file, a, b, model, dim, vec, at) "
+            "VALUES(?,?,?,?,?,?,?) ON CONFLICT(file, a, b) DO UPDATE SET "
+            "model=excluded.model, dim=excluded.dim, vec=excluded.vec, at=excluded.at",
+            [(k[0], k[1], k[2], model, dim, vec, now)
+             for k, model, dim, vec in items],
+        )
+    return len(items)

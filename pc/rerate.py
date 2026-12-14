@@ -4,24 +4,22 @@ The pipeline writes `sim` only when a voice profile exists. After the first
 enrollment, older rows keep `sim: null`, so the dashboard shows dashes and the
 "my voice only" filter hides everything. This script fills those values in.
 
+Vectors come from `voicecache` (stored in diary.db), so changing a mark only
+recomputes dot products; chunks are decoded/embedded once, for rows that are
+not cached yet, into temporary files that are removed immediately.
+
 Run manually:
     python rerate.py
 """
-import datetime as dt
 import glob
 import json
 import os
-import re
-import subprocess
 import time
-import wave
-
-import numpy as np
 
 import config
 import speaker
+import voicecache
 
-NAME_RE = re.compile(r"^(\d{8})-(\d{6})\.opus$")
 STATE = config.ROOT / "rerate.state.json"
 LOCK = config.ROOT / "rerate.lock"
 PIPELINE_LOCK = config.ROOT / "pipeline.lock"
@@ -55,40 +53,6 @@ def wait_for_pipeline(limit=120):
             return True
         time.sleep(1)
     return False
-
-
-def wav_for(name):
-    config.CACHE.mkdir(parents=True, exist_ok=True)
-    out = config.CACHE / (name + ".wav")
-    if out.exists():
-        return out
-    src = config.AUDIO / name
-    if not src.exists():
-        return None
-    r = subprocess.run(
-        [config.FFMPEG, "-y", "-loglevel", "error", "-i", str(src),
-         "-ar", "16000", "-ac", "1", str(out)],
-        capture_output=True,
-    )
-    return out if r.returncode == 0 and out.exists() else None
-
-
-def slice_audio(wav, t0, t1):
-    with wave.open(str(wav), "rb") as w:
-        sr = w.getframerate()
-        w.setpos(max(0, int(t0 * sr)))
-        raw = w.readframes(max(0, int((t1 - t0) * sr)))
-    return np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-
-
-def offsets(row):
-    m = NAME_RE.match(row["file"])
-    if not m:
-        return None
-    file_start = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
-    a = (dt.datetime.fromisoformat(row["start"]) - file_start).total_seconds()
-    b = (dt.datetime.fromisoformat(row["end"]) - file_start).total_seconds()
-    return a, b
 
 
 def row_key(r):
@@ -143,11 +107,16 @@ def apply_updates(path, updates):
             if key not in updates:
                 continue
             sim = updates[key]
+            cur = r.get("sim")
             if sim is None:
-                r.pop("sim", None)
-            else:
+                if "sim" in r:
+                    r.pop("sim", None)
+                    changed += 1
+            elif cur != sim:
                 r["sim"] = sim
-            changed += 1
+                changed += 1
+        if not changed:
+            return 0
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             for r in rows:
@@ -158,30 +127,46 @@ def apply_updates(path, updates):
         release_pipeline_lock()
 
 
-def process_day(path, on_progress):
+def process_day(path, profile, on_progress):
+    """Fill/cache missing vectors for this day, then apply dot products."""
     with open(path, encoding="utf-8") as f:
         rows = [json.loads(line) for line in f if line.strip()]
     if not rows:
         return 0
 
-    by_file = {}
-    for r in rows:
-        by_file.setdefault(r["file"], []).append(r)
+    keys = [voicecache.offsets(r.get("start"), r.get("end"), r.get("file")) for r in rows]
+    have = voicecache.load([k for k in keys if k])
+    missing = {}
+    for idx, (r, key) in enumerate(zip(rows, keys)):
+        if key and key not in have:
+            missing.setdefault(r["file"], []).append((idx, key))
+    counted = set()
+    for name, group in missing.items():
+        samples = voicecache.decode_chunk(name)
+        fresh = []
+        if samples is not None:
+            for idx, key in group:
+                seg = voicecache.slice_samples(samples, key[1], key[2])
+                v = speaker.embed(seg) if seg is not None else None
+                # cache misses too (too short / too quiet): never redo them
+                have[key] = v
+                fresh.append((key, v))
+                counted.add(idx)
+                on_progress()
+            if fresh:
+                voicecache.save_arrays(fresh)
+        else:
+            for idx, _key in group:
+                counted.add(idx)
+                on_progress()
 
     updates = {}
-    for name, group in by_file.items():
-        wav = wav_for(name)
-        if not wav:
-            continue
-        for r in group:
-            off = offsets(r)
-            if not off:
-                continue
-            seg = slice_audio(wav, off[0], off[1])
-            sim = speaker.similarity(speaker.embed(seg))
-            updates[row_key(r)] = None if sim is None else round(sim, 3)
+    for idx, (r, key) in enumerate(zip(rows, keys)):
+        v = have.get(key) if key else None
+        sim = speaker.similarity_to(profile, v)
+        updates[row_key(r)] = None if sim is None else round(sim, 3)
+        if idx not in counted:
             on_progress()
-
     return apply_updates(path, updates)
 
 
@@ -244,7 +229,8 @@ def run_once():
             return True
 
         days = sorted(glob.glob(str(config.TRANS / "*.jsonl")))
-        if speaker.load_profile() is None:
+        profile = speaker.load_profile()
+        if profile is None:
             clear_sims(days)
             write_state(False, 0, 0)
             return True
@@ -262,7 +248,7 @@ def run_once():
                 write_state(True, done, rows_total)
 
         for path in days:
-            process_day(path, on_progress)
+            process_day(path, profile, on_progress)
         write_state(False, done, rows_total)
     except Exception as e:
         # a failed state write must not hide the original error or leave

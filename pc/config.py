@@ -12,6 +12,7 @@ next to this file (git-ignored). By default everything lives next to the code:
 """
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -62,6 +63,8 @@ PHONE_ID = opt("phone_id", "")
 FFMPEG = opt("ffmpeg", "ffmpeg")
 ASR_MODEL = opt("asr_model", "gigaam-v4-e2e-rnnt")
 ASR_QUANT = opt("asr_quant", "int8")
+# 0 = auto: several worker processes only for a backlog (see pipeline.worker_count)
+ASR_WORKERS = int(opt("asr_workers", 0))
 CHUNK_SECONDS = int(opt("chunk_seconds", 60))
 BACKUP_KEEP = int(opt("backup_keep", 10))
 
@@ -72,9 +75,11 @@ ACCESS_TOKEN = opt("access_token", "")
 # OPENCODE_GO_KEY or from the OpenCode auth store.
 LLM_BASE = opt("llm_base", "https://opencode.ai/inference/go/openai/v1")
 LLM_KEY = opt("llm_key", "")
+# Fast models first: try the quickest one, fall back to the slower chain
+# members on 429/5xx/empty answers instead of waiting on the slowest model.
 LLM_MODELS = [m.strip() for m in str(opt(
     "llm_models",
-    "subq-savant-1.4-free,muse-ember-1.1-free,muse-spark-1.3-contributor",
+    "muse-ember-1.1-free,subq-savant-1.4-free,muse-spark-1.3-contributor",
 )).split(",") if m.strip()]
 LLM_TIMEOUT = int(opt("llm_timeout", 120))
 LLM_MAX_TOKENS = int(opt("llm_max_tokens", 6000))
@@ -86,6 +91,27 @@ LLM_DAYS = int(opt("llm_days", 3))
 def adb_args():
     """adb command line, with the serial when one is configured."""
     return [ADB, "-s", SERIAL] if SERIAL else [ADB]
+
+
+def open_log(env="DIARY_LOG"):
+    """Redirect stdout/stderr to the file named by `env` (set by the .bat launchers).
+
+    Logging is opened by Python rather than by cmd's `>>`: the cmd redirection
+    of a second instance fails while the first one holds the log open, which
+    used to leave duplicate launchers spinning forever instead of exiting on
+    the "already running" code 3. Python opens the file with share-write, so
+    the second instance can still log its reason and exit.
+    """
+    path = os.environ.get(env)
+    if not path:
+        return None
+    try:
+        f = open(path, "a", encoding="utf-8", buffering=1, errors="replace")
+        sys.stdout = f
+        sys.stderr = f
+        return f
+    except Exception:
+        return None
 
 
 def pid_alive(pid):
@@ -140,9 +166,11 @@ def replace_retry(src, dst, tries=40, delay=0.05):
             time.sleep(delay)
 
 
-def prune_cache(max_bytes=1_200_000_000, max_age_days=3):
+def prune_cache(max_bytes=150_000_000, max_age_days=1):
     """Drop decoded WAVs: old ones by age, then oldest until under the cap.
 
+    Last-resort hygiene: decoding now goes to a TemporaryDirectory, so the
+    cache should stay empty; this cleans leftovers from older versions.
     Only the cache is touched; audio and transcripts are never deleted here.
     """
     try:

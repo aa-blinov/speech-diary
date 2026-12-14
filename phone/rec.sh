@@ -13,7 +13,7 @@
 set -u
 
 CHUNK=60           # chunk length in seconds
-KEEP_DAYS=${KEEP_DAYS:-0}   # 0 = keep every chunk forever; e.g. 30 removes audio older than 30 days
+KEEP_DAYS=${KEEP_DAYS:-30}  # keep 30 days of audio by default; 0 = keep every chunk forever
 OUT=/sdcard/rec
 TMP=/sdcard/rec_tmp
 HOME_DIR="$HOME"

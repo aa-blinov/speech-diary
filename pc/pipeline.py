@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -28,6 +29,7 @@ import numpy as np
 import backup
 import speaker
 import config
+import voicecache
 
 LOCK = str(config.ROOT / "pipeline.lock")
 SRC = str(config.AUDIO)
@@ -48,6 +50,9 @@ AGE_BATCH = 120
 AGE_WATCH = 3
 WATCH_INTERVAL = 4
 WATCH_LOCK = str(config.ROOT / "watch.lock")
+# Backlog threshold: a single live chunk is cheaper in-process (the model is
+# already loaded); several waiting chunks after a PC-off period use workers.
+PARALLEL_MIN = 6
 
 # English fillers produced by the multilingual model -> Russian equivalents
 FILLERS = {
@@ -173,7 +178,110 @@ def update_phone_offset():
         pass
 
 
-def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
+def wav_samples(wav):
+    with wave.open(wav, "rb") as w:
+        sr = w.getframerate()
+        raw = w.readframes(w.getnframes())
+    audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    return audio, sr
+
+
+def transcribe_chunk(name, src, model, vad):
+    """Decode, recognise and embed one chunk.
+
+    Returns [(rec, vector_bytes_or_None, cache_key_or_None)]. No SQLite or
+    transcript writes happen here, so the same function runs in-process for a
+    live chunk and in backlog worker processes.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        wav = os.path.join(td, "a.wav")
+        r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
+                            "-ar", "16000", "-ac", "1", wav], capture_output=True)
+        if r.returncode != 0 or not os.path.exists(wav):
+            raise RuntimeError("ffmpeg failed")
+        segs = list(model.with_vad(vad, **VAD_OPTS).recognize(wav))
+        audio, sr = wav_samples(wav)
+
+    start = file_start(name)
+    items = []
+    for s in segs:
+        text = clean_text(s.text)
+        # empty output and Latin-only hallucinations on noise or TV
+        if not text:
+            continue
+        if not CYR.search(text) and re.search(r"[A-Za-z]", text):
+            continue
+        t0 = (start + dt.timedelta(seconds=float(s.start))).isoformat(timespec="milliseconds")
+        t1 = (start + dt.timedelta(seconds=float(s.end))).isoformat(timespec="milliseconds")
+        a = int(float(s.start) * sr)
+        b = int(float(s.end) * sr)
+        v = speaker.embed(audio[a:b])
+        rec = {"file": name, "start": t0, "end": t1, "text": text}
+        vec = v.tobytes() if v is not None else None
+        items.append((rec, vec, voicecache.offsets(t0, t1, name)))
+    return items
+
+
+def _init_worker():
+    get_model()
+
+
+def _worker_chunk(payload):
+    name, src = payload
+    try:
+        model, vad = get_model()
+        return {"name": name, "items": transcribe_chunk(name, src, model, vad), "error": None}
+    except Exception as e:
+        return {"name": name, "items": [], "error": str(e)[:200]}
+
+
+def worker_count(todo_len, configured=None):
+    """How many worker processes to use for this batch.
+
+    Auto mode only fans out for a real backlog; a live chunk stays in the
+    watcher process whose model is already loaded.
+    """
+    if todo_len <= 1:
+        return 1
+    if configured is None:
+        configured = config.ASR_WORKERS
+    if configured and int(configured) > 0:
+        return max(1, min(int(configured), todo_len))
+    if todo_len < PARALLEL_MIN:
+        return 1
+    auto = min(3, max(1, (os.cpu_count() or 2) // 4))
+    return max(1, min(auto, todo_len))
+
+
+def commit_items(name, items, existing, done):
+    """Append one chunk's rows, cache vectors and mark the chunk done."""
+    start = file_start(name)
+    day_path = os.path.join(OUT, start.strftime("%Y-%m-%d.jsonl"))
+    if day_path not in existing:
+        existing[day_path] = files_in_transcript(day_path)
+    profile = speaker.load_profile()
+    embeddings = []
+    with open(day_path, "a", encoding="utf-8") as f:
+        for rec, vec, key in items:
+            if vec:
+                arr = np.frombuffer(vec, dtype=np.float32)
+                sim = speaker.similarity_to(profile, arr)
+                if sim is not None:
+                    rec["sim"] = round(sim, 3)
+                if key:
+                    embeddings.append((key, vec))
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    if embeddings:
+        try:
+            voicecache.save_bytes(embeddings)
+        except Exception as e:
+            print(f"{time.strftime('%H:%M:%S')} WARN embeddings not cached for {name}: {e}", flush=True)
+    existing[day_path].add(name)
+    done.add(name)
+    save_state(done)
+
+
+def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH, workers=None):
     """One pass over the new chunks. Returns how many files were processed."""
     if not acquire_lock():
         return 0
@@ -203,12 +311,10 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
         if not todo:
             return 0
 
-        model, vad = get_model()
         existing = {}
-
+        pending = []
         for name in todo:
-            start = file_start(name)
-            day_path = os.path.join(OUT, start.strftime("%Y-%m-%d.jsonl"))
+            day_path = os.path.join(OUT, file_start(name).strftime("%Y-%m-%d.jsonl"))
             if day_path not in existing:
                 existing[day_path] = files_in_transcript(day_path)
             if name in existing[day_path]:
@@ -217,44 +323,39 @@ def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
                 save_state(done)
                 print(f"{time.strftime('%H:%M:%S')} SKIP {name}: already in transcript", flush=True)
                 continue
-            src = os.path.join(SRC, name)
-            with tempfile.TemporaryDirectory() as td:
-                wav = os.path.join(td, "a.wav")
-                r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
-                                    "-ar", "16000", "-ac", "1", wav], capture_output=True)
-                if r.returncode != 0 or not os.path.exists(wav):
-                    print(f"SKIP {name}: ffmpeg failed")
-                    continue
-                segs = list(model.with_vad(vad, **VAD_OPTS).recognize(wav))
-                with wave.open(wav, "rb") as w:
-                    sr = w.getframerate()
-                    raw = w.readframes(w.getnframes())
-                audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            pending.append(name)
+        todo = pending
+        if not todo:
+            return 0
 
-            out_path = day_path
-            kept = 0
-            with open(out_path, "a", encoding="utf-8") as f:
-                for s in segs:
-                    text = clean_text(s.text)
-                    # empty output and Latin-only hallucinations on noise or TV
-                    if not text:
+        jobs = worker_count(len(todo), workers)
+        if jobs > 1:
+            print(f"{time.strftime('%H:%M:%S')} backlog {len(todo)} chunks: {jobs} workers", flush=True)
+            with ProcessPoolExecutor(max_workers=jobs, initializer=_init_worker) as ex:
+                futures = {ex.submit(_worker_chunk, (name, os.path.join(SRC, name))): name
+                           for name in todo}
+                for fut in as_completed(futures):
+                    name = futures[fut]
+                    try:
+                        res = fut.result()
+                    except Exception as e:
+                        res = {"name": name, "items": [], "error": str(e)[:200]}
+                    if res.get("error"):
+                        print(f"{time.strftime('%H:%M:%S')} SKIP {name}: {res['error']}", flush=True)
                         continue
-                    if not CYR.search(text) and re.search(r"[A-Za-z]", text):
-                        continue
-                    t0 = (start + dt.timedelta(seconds=float(s.start))).isoformat(timespec="milliseconds")
-                    t1 = (start + dt.timedelta(seconds=float(s.end))).isoformat(timespec="milliseconds")
-                    a = int(float(s.start) * sr)
-                    b = int(float(s.end) * sr)
-                    sim = speaker.similarity(speaker.embed(audio[a:b]))
-                    rec = {"file": name, "start": t0, "end": t1, "text": text}
-                    if sim is not None:
-                        rec["sim"] = round(sim, 3)
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                    kept += 1
-            existing[day_path].add(name)
-            done.add(name)
-            save_state(done)
-            print(f"{time.strftime('%H:%M:%S')} OK {name}: {kept} segments", flush=True)
+                    items = res["items"]
+                    commit_items(name, items, existing, done)
+                    print(f"{time.strftime('%H:%M:%S')} OK {name}: {len(items)} segments", flush=True)
+        else:
+            model, vad = get_model()
+            for name in todo:
+                try:
+                    items = transcribe_chunk(name, os.path.join(SRC, name), model, vad)
+                except Exception as e:
+                    print(f"{time.strftime('%H:%M:%S')} SKIP {name}: {e}", flush=True)
+                    continue
+                commit_items(name, items, existing, done)
+                print(f"{time.strftime('%H:%M:%S')} OK {name}: {len(items)} segments", flush=True)
         try:
             config.prune_cache()
         except Exception:
@@ -302,6 +403,7 @@ def watch_takeover():
 
 
 def main():
+    config.open_log()
     ap = argparse.ArgumentParser()
     ap.add_argument("--pull", action="store_true")
     ap.add_argument("--all", action="store_true", help="reprocess every file")

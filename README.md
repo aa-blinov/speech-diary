@@ -147,18 +147,33 @@ cp config.example.json config.local.json
 | `syncthing_config` | Syncthing `config.xml`, for the "synced" indicator |
 | `phone_id` | the phone's Syncthing device ID, same indicator |
 | `asr_model` | `onnx-asr` model name, default `gigaam-v4-e2e-rnnt` |
+| `asr_workers` | backlog worker processes; 0 (default) auto: up to 3 for 6+ waiting chunks, 1 for a live chunk |
 | `llm_key` | OpenCode Go API key for day insights (empty: insights off) |
 | `llm_models` | comma-separated model list, free ones by default |
 | `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |
 | `access_token` | optional shared secret; when set, every page and API call needs it |
 | `backup_keep` | how many daily backup zips to keep in `backups/` (default 10) |
 
-On the phone, `rec.sh` accepts `KEEP_DAYS` (default 0 = keep every recording
-forever). Set it, for example `KEEP_DAYS=30`, to delete chunks older than 30
-days from `/sdcard/rec`; Syncthing then removes them on the computer too, while
-transcripts, `diary.db` and search stay. Backups are made by the watcher once a
-day into `backups/diary-*.zip`: a consistent copy of `diary.db`, all transcript
-files and the voice vectors (audio is not included).
+On the phone, `rec.sh` accepts `KEEP_DAYS` (default 30): chunks older than 30
+days are deleted from `/sdcard/rec`; Syncthing then removes them on the
+computer too, while transcripts, `diary.db` and search stay. Set
+`KEEP_DAYS=0` to keep every recording forever. Backups are made by the watcher
+once a day into `backups/diary-*.zip`: a consistent copy of `diary.db`, all
+transcript files and the voice vectors (audio is not included).
+
+`python health.py` is a one-command check before shutting the PC down or
+leaving home: watcher heartbeat, dashboard API, Syncthing connection and
+pending files, transcription queue, latest backup age and free disk space;
+it exits non-zero if something needs attention.
+
+Performance notes: voice vectors (192 float32 per phrase) are cached in
+`diary.db` (`voice_embeddings`), so recomputing scores after a mark only does
+dot products and never re-decodes audio; transcription of a backlog of 6+
+chunks fans out to up to three worker processes; search and archive questions
+use an SQLite FTS5 index over pre-stemmed words (`search_days` tracks file
+mtime/size); `/api/state` caches parsed day files, `state.json`, the chunk list
+and the pipeline log tail by mtime/size. Decoded WAVs are written to temporary
+folders and removed at once (the old `cache/` WAVs are pruned automatically).
 
 With `access_token` set, open the dashboard once as
 `http://<computer-ip>:8090/?token=<token>`: the server stores it in an HttpOnly
@@ -234,10 +249,24 @@ or into `OPENCODE_GO_KEY`. Check it before relying on it:
 python insights.py --probe
 ```
 
-The default model chain is `subq-savant-1.4-free`, `muse-ember-1.1-free`,
-`muse-spark-1.3-contributor`. Every model is tried in order, then the whole chain
-is retried with backoff; 429 waits, 5xx retries, 401/403 stops and tells the
-dashboard that the key is not accepted. `llm_models` overrides the chain.
+The default model chain is `muse-ember-1.1-free`, `subq-savant-1.4-free`,
+`muse-spark-1.3-contributor`, but the order adapts: the model that last
+answered successfully is tried first next time, models with no history keep
+the configured order, and a model that just failed (429, 5xx, timeout, empty
+answer) moves to the back (`llm_ranking` in `diary.db`). Within a round each
+model gets one try and a failure falls through to the next model immediately
+instead of sleeping through the slow model's backoff. Only after the whole
+chain failed is there one backoff wait (honouring `Retry-After` when the
+gateway sent one, plus jitter) before a second pass. 401/403 stops at once and
+tells the dashboard that the key is not accepted; re-create the key in the
+OpenCode console if it reports `api_key_expired`. `llm_models` overrides the
+chain.
+
+Before sending a day to the model, `insights.py` drops filler-only lines
+("Ок.", "Угу.", "Да." …) and glues a very short reply to its neighbour within
+two minutes (keeping the earlier timestamp); the raw lines, digest and
+covered-line count stay untouched. On a full day this halves the number of
+lines and cuts the payload by roughly a tenth.
 
 A day is split into ~9k-character chunks, each extracted separately and then
 reduced into one answer, because free models dislike long contexts. The final
@@ -333,11 +362,14 @@ reconstructed from it. Reset clears the profile and all marks.
 ```
 pc/
   config.py          paths and identifiers
-  pipeline.py        transcribe new chunks (--watch: as they arrive)
-  rerate.py          recompute voice similarity after enrollment
+  pipeline.py        transcribe new chunks (--watch: as they arrive; pool for backlog)
+  rerate.py          recompute voice similarity after enrollment (cached vectors)
+  voicecache.py      CAM++ vector cache in diary.db (chunk + ms offsets)
   insights.py        day summary and lists through OpenCode Go
+  searchindex.py     SQLite FTS5 index over stemmed words
+  health.py          one-command status check (watcher, sync, backup, disk)
   run_insights.bat   batch run for the scheduler
-  store.py           SQLite: insights, build log, task checkboxes
+  store.py           SQLite: insights, build log, tasks, vectors, search index
   web.py             HTTP API and static dashboard
   speaker.py         CAM++ embeddings and the voice profile
   report.py          plain-text daily summary

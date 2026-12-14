@@ -118,15 +118,24 @@ the watcher never transcribe the same chunk twice; a chunk already present in
 the transcript is also skipped by name. Keep `*.bat` files with CRLF line
 endings (`.gitattributes` does this on checkout).
 
-Decoded WAVs in `cache/` are a derived cache: `pipeline.py` and `rerate.py`
-delete WAVs older than three days and prune the oldest further if the cache
-grows past about 1.2 GB. Recordings, transcripts and `diary.db` are never
-pruned automatically. Once a day the watcher also writes a backup zip with
-`diary.db`, transcripts and voice vectors to `backups/` (keeps the last
-`backup_keep`, default 10). For audio cleanup set `KEEP_DAYS` in the phone's
-`rec.sh` (0 keeps everything). The dashboard shows a watcher heartbeat in the
-status popover and can send a browser notification when recording or the
-watcher stops (notifications need localhost or HTTPS).
+Decoding now happens in temporary folders that are deleted immediately, so
+`cache/` should stay empty; any old WAVs there are pruned by `config.prune_cache`
+(older than a day or over 150 MB). Recordings, transcripts and `diary.db` are
+never pruned automatically. Once a day the watcher also writes a backup zip
+with `diary.db`, transcripts and voice vectors to `backups/` (keeps the last
+`backup_keep`, default 10). Audio on the phone is cleaned by `KEEP_DAYS` in
+`rec.sh` (default 30 days; `KEEP_DAYS=0` keeps everything); transcripts and the
+search index stay. The dashboard shows a watcher heartbeat in the status
+popover and can send a browser notification when recording or the watcher
+stops (notifications need localhost or HTTPS). Before shutting down the PC,
+`python health.py` checks watcher heartbeat, API, Syncthing pending files,
+transcription queue, backup age and disk space in one command.
+
+Launchers are single-instance: `web.py` exits with code 3 when another
+dashboard holds `web.lock` (or the port is busy) and `pipeline.py --watch`
+exits with code 3 when another watcher is alive; `run_web.bat` and
+`run_watch.bat` exit on 3 instead of starting another restart loop, so logging
+in twice or running the startup shortcut again does not pile up processes.
 
 Dashboard at logon: the same, with `windows/start-dashboard.vbs`.
 

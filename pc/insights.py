@@ -36,6 +36,7 @@ import urllib.request
 import uuid
 
 import config
+import searchindex
 import store
 import textsearch
 
@@ -351,36 +352,97 @@ def request(model, messages, key, session, timeout, max_tokens=None, json_mode=T
         raise LlmError(0, str(e))
 
 
-def ask(messages, key, session, models, log, max_tokens=None, json_mode=True):
-    """Try every model, then everything again with backoff. Returns (text, model)."""
+RANKING_KEY = "llm_ranking"
+
+
+def _ranking():
+    try:
+        raw = store.get_setting(RANKING_KEY)
+        data = json.loads(raw) if raw else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _mark_model(model, ok):
+    """Remember which model last answered, so the next call starts with it."""
+    try:
+        rank = _ranking()
+        item = rank.get(model) if isinstance(rank.get(model), dict) else {}
+        item["ok" if ok else "fail"] = time.time()
+        if ok:
+            item["ok_count"] = int(item.get("ok_count") or 0) + 1
+        else:
+            item["fail_count"] = int(item.get("fail_count") or 0) + 1
+        rank[model] = item
+        store.set_setting(RANKING_KEY, json.dumps(rank))
+    except Exception:
+        pass
+
+
+def ordered_models(models):
+    """Config order, but recently successful models first and failing ones last."""
+    models = [m for m in models if m]
+    rank = _ranking()
+
+    def key(pair):
+        i, model = pair
+        item = rank.get(model) if isinstance(rank.get(model), dict) else {}
+        ok = float(item.get("ok") or 0)
+        fail = float(item.get("fail") or 0)
+        if ok > fail:
+            return (0, -ok, i)      # currently healthy: newest success first
+        if not item:
+            return (1, 0, i)        # no history: keep config order in the middle
+        return (2, 0, i)            # last attempt failed: try after fresh models
+
+    return [model for _i, model in sorted(enumerate(models), key=key)]
+
+
+def ask(messages, key, session, models, log, max_tokens=None, json_mode=True, rounds=2):
+    """Fallback-first model chain. Returns (text, model).
+
+    Models are tried in adaptive order (last successful model first, recently
+    failing ones last). Within a round each model gets one try and a failure
+    (429, 5xx, timeout, empty answer) moves on to the next model immediately
+    instead of sleeping through the slowest model's backoff. Between rounds we
+    wait once, honouring a Retry-After when the gateway sent one, plus jitter.
+    401/403 means the key itself is bad, so the chain stops at once.
+    """
     last = None
-    for attempt in range(2):
+    models = ordered_models(models)
+    for round_i in range(max(1, int(rounds))):
+        retry_after = None
         for model in models:
+            t0 = time.time()
             try:
-                t0 = time.time()
                 data = request(model, messages, key, session, config.LLM_TIMEOUT, max_tokens,
                                json_mode=json_mode)
                 text = data["choices"][0]["message"]["content"] or ""
                 if not text.strip():
                     # free models can burn the whole budget on reasoning
-                    log.append({"model": model, "ok": False, "status": 0, "body": "empty answer"})
+                    log.append({"model": model, "ok": False, "status": 0,
+                                "sec": round(time.time() - t0, 1), "body": "empty answer"})
+                    _mark_model(model, False)
                     last = LlmError(0, "empty answer")
                     continue
                 log.append({"model": model, "ok": True, "sec": round(time.time() - t0, 1)})
+                _mark_model(model, True)
                 return text, model
             except LlmError as e:
-                log.append({"model": model, "ok": False, "status": e.status, "body": e.body[:300]})
+                log.append({"model": model, "ok": False, "status": e.status,
+                            "sec": round(time.time() - t0, 1), "body": e.body[:300]})
                 last = e
                 if e.status in (401, 403):
                     raise
+                _mark_model(model, False)
                 if e.status == 429:
-                    wait = min(e.retry_after or (5 + random.random() * 5), 120)
-                    time.sleep(wait)
-                elif e.status >= 500 or e.status == 0:
-                    time.sleep(2 + random.random() * 2)
-                else:
-                    time.sleep(1 + random.random())
-        time.sleep(3 + attempt * 5)
+                    delay = e.retry_after if e.retry_after is not None else 5 + random.random() * 5
+                    retry_after = delay if retry_after is None else max(retry_after, delay)
+        if round_i < max(1, int(rounds)) - 1:
+            base = 2.0 + random.random() * 2.0
+            wait = min(max(base, retry_after or 0.0), 90.0) + random.random()
+            time.sleep(wait)
     raise last or LlmError(0, "no model answered")
 
 
@@ -435,6 +497,69 @@ def split_chunks(text, size=CHUNK_CHARS, cap=MAX_CHUNKS):
         step = len(chunks) / cap
         chunks = [chunks[int(i * step)] for i in range(cap)]
     return chunks
+
+
+# Fillers that carry no summary signal: dropping them and gluing a short reply
+# ("Давай." / "Сейчас.") to its neighbour cuts the text sent to the model by
+# about a quarter without touching the raw transcripts, digests or covered
+# line counts.
+FILLER_WORDS = {
+    "ок", "окей", "оке", "угу", "угусь", "ага", "мм", "м-м", "м", "э", "ээ", "а",
+    "о", "ну", "хм", "хмм", "да", "нет",
+}
+_LINE_RE = re.compile(r"^(\d{1,2}:\d{2}(?::\d{2})?)\s+(.*)$")
+_FILLER_STRIP = re.compile(r"[\s.,!?;:…—–\-–\"'«»()]+")
+
+
+def _is_filler(text):
+    s = _FILLER_STRIP.sub("", text.lower().replace("ё", "е"))
+    if not s:
+        return True
+    if s in FILLER_WORDS:
+        return True
+    # stretched fillers: "ммм", "эээ", "ааа", "ооо"
+    return len(set(s)) == 1 and s[0] in "мэаоуых"
+
+
+def _ts_seconds(ts):
+    parts = [int(x) for x in ts.split(":")]
+    return parts[0] * 3600 + parts[1] * 60 + (parts[2] if len(parts) > 2 else 0)
+
+
+def compact_lines(lines, short_words=2, merge_gap=120, max_words=25):
+    """Compact `HH:MM text` lines for the LLM payload.
+
+    Drops pure fillers, skips an immediate duplicate, and glues a very short
+    reply (<= short_words) to its neighbour when they are within merge_gap
+    seconds, keeping the earlier timestamp. Raw lines stay untouched for
+    digest/covered bookkeeping.
+    """
+    items = []
+    for raw in lines:
+        m = _LINE_RE.match((raw or "").strip())
+        if not m:
+            continue
+        ts, text = m.group(1), m.group(2).strip()
+        if not text or _is_filler(text):
+            continue
+        wc = len(textsearch.WORD_RE.findall(text.lower()))
+        items.append([_ts_seconds(ts), ts, text, wc])
+    merged = []
+    for item in items:
+        if merged:
+            prev = merged[-1]
+            gap = item[0] - prev[0]
+            if gap < 0:
+                gap += 86400
+            if (gap <= merge_gap
+                    and (prev[3] <= short_words or item[3] <= short_words)
+                    and prev[3] + item[3] <= max_words):
+                if item[2].lower() != prev[2].lower():
+                    prev[2] = (prev[2].rstrip() + " " + item[2]).strip()
+                    prev[3] += item[3]
+                continue
+        merged.append(list(item))
+    return [f"{ts} {text}" for _sec, ts, text, _wc in merged]
 
 
 # ---------------------------------------------------------------------------
@@ -683,6 +808,10 @@ def _build(date, force=False, full=False):
     cached = store.get_insight(date) or {}
     if not force and cached.get("hash") == digest and cached.get("status") == "ok":
         return cached
+    model_lines = compact_lines(lines)
+    if not model_lines:
+        model_lines = lines
+    model_text = "\n".join(model_lines)
 
     key = api_key()
     if not key:
@@ -707,14 +836,15 @@ def _build(date, force=False, full=False):
     log = []
     model = None
     kind = "full" if not can_incremental else "incremental"
-    chunks = [] if can_incremental else split_chunks(text)
+    chunks = [] if can_incremental else split_chunks(model_text)
     build_id = store.start_build(date, len(chunks) if chunks else 1)
     store.put_insight(date, digest, "running", None, None, [], covered=covered_prev, kind=kind)
 
     try:
         data = None
         if can_incremental:
-            new_part = "\n".join(lines[covered_prev:])
+            new_raw = lines[covered_prev:]
+            new_part = "\n".join(compact_lines(new_raw) or new_raw)
             payload = json.dumps({"current": cached.get("data"), "new": new_part}, ensure_ascii=False)
             try:
                 answer, model = ask(
@@ -730,24 +860,20 @@ def _build(date, force=False, full=False):
                 data = None
 
         if data is None:
-            chunks = chunks or split_chunks(text)
+            chunks = chunks or split_chunks(model_text)
             parts = []
             for i, chunk in enumerate(chunks):
-                part = None
-                for attempt in range(2):
-                    try:
-                        answer, model = ask(
-                            [{"role": "system", "content": prompts["system"]},
-                             {"role": "user", "content": chunk}],
-                            key, session, config.LLM_MODELS, log,
-                        )
-                        part = parse_json(answer)
-                        break
-                    except Exception as e:
-                        log.append({"chunk": i, "attempt": attempt, "error": str(e)[:200]})
-                        time.sleep(config.LLM_DELAY)
-                if part is None:
-                    raise LlmError(0, f"chunk {i} failed twice")
+                messages = [{"role": "system", "content": prompts["system"]},
+                            {"role": "user", "content": chunk}]
+                # ask() already tried the whole chain (two rounds); only a
+                # malformed JSON answer gets one extra chain pass
+                try:
+                    answer, model = ask(messages, key, session, config.LLM_MODELS, log)
+                    part = parse_json(answer)
+                except ValueError as e:
+                    log.append({"chunk": i, "error": "bad json: %s" % str(e)[:160]})
+                    answer, model = ask(messages, key, session, config.LLM_MODELS, log)
+                    part = parse_json(answer)
                 parts.append(part)
                 if i < len(chunks) - 1:
                     time.sleep(config.LLM_DELAY)
@@ -807,27 +933,38 @@ def answer_question(question):
     if not stems:
         stems = textsearch.query_stems(question)
     scored = []
-    for path in sorted(config.TRANS.glob("*.jsonl"), reverse=True):
-        date = path.stem
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            if not line.strip():
-                continue
-            try:
-                r = json.loads(line)
-            except Exception:
-                continue
-            if r.get("hidden"):
-                continue
-            text = (r.get("text") or "").strip()
-            if not text:
-                continue
+    candidates = None
+    try:
+        candidates = searchindex.search_any(stems, limit=1500)
+    except Exception:
+        candidates = None
+    if candidates is not None:
+        for date, start_ts, text in candidates:
             score = textsearch.match_score(text, stems)
             if score > 0:
-                scored.append((score, date, r.get("start") or "", text))
+                scored.append((score, date, start_ts, text))
+    else:
+        for path in sorted(config.TRANS.glob("*.jsonl"), reverse=True):
+            date = path.stem
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if r.get("hidden"):
+                    continue
+                text = (r.get("text") or "").strip()
+                if not text:
+                    continue
+                score = textsearch.match_score(text, stems)
+                if score > 0:
+                    scored.append((score, date, r.get("start") or "", text))
     # most relevant first; within the same score newer phrases first
     scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     sources = [{"date": d, "t": ts[11:19], "text": text[:240]}

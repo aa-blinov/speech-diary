@@ -14,6 +14,7 @@ pc/pipeline.lock
 pc/watch.lock
 pc/rerate.lock
 pc/rerate.state.json
+pc/web.lock
 pc/pipeline-watch.log
 pc/insights/
 pc/insights.imported/
