@@ -148,6 +148,54 @@ class JunkFilterTest(unittest.TestCase):
         self.assertFalse(any("junk" in r for r in rows2))
 
 
+class MyVoiceFilterTest(unittest.TestCase):
+    DAY = "2026-11-29"
+    FILE = "20261129-100000.opus"
+
+    def setUp(self):
+        np.save(speaker.PROFILE, np.ones(192, dtype=np.float32))
+        store.clear_marks()
+        self.rows = [
+            _row(self.FILE, "2026-11-29T10:00:01.000", "2026-11-29T10:00:02.000", "me low sim", sim=0.1),
+            _row(self.FILE, "2026-11-29T10:00:05.000", "2026-11-29T10:00:06.000", "neg high sim", sim=0.99),
+            _row(self.FILE, "2026-11-29T10:00:09.000", "2026-11-29T10:00:10.000", "other low sim", sim=0.2),
+            _row(self.FILE, "2026-11-29T10:00:12.000", "2026-11-29T10:00:13.000", "my ok", sim=0.6),
+            _row(self.FILE, "2026-11-29T10:00:15.000", "2026-11-29T10:00:16.000", "no sim"),
+            _row(self.FILE, "2026-11-29T10:00:18.000", "2026-11-29T10:00:19.000", "hidden row", sim=0.9, hidden=True),
+        ]
+        store.set_mark(self.FILE, 1.0, "me", 0)
+        store.set_mark(self.FILE, 5.0, "neg", 0)
+        self.path = _write_day(self.DAY, self.rows)
+
+    def tearDown(self):
+        try:
+            os.remove(speaker.PROFILE)
+        except OSError:
+            pass
+        store.clear_marks()
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+    def test_only_my_voice_rows_pass(self):
+        profile = np.ones(192, dtype=np.float32)
+        with mock.patch.multiple(config, LLM_ONLY_MY=True, LLM_VOICE_THRESHOLD=0.45):
+            rows = insights.my_voice_only(self.rows, profile=profile)
+        self.assertEqual([r["text"] for r in rows], ["me low sim", "my ok", "no sim"])
+        with mock.patch.object(config, "LLM_ONLY_MY", False):
+            rows = insights.my_voice_only(self.rows, profile=profile)
+        self.assertEqual(len(rows), 5)  # hidden still skipped
+
+    def test_day_lines_is_filtered(self):
+        with mock.patch.multiple(config, LLM_ONLY_MY=True, LLM_VOICE_THRESHOLD=0.45):
+            lines = insights.day_lines(self.DAY)
+        self.assertEqual(lines, ["10:00 me low sim", "10:00 my ok", "10:00 no sim"])
+        with mock.patch.object(config, "LLM_ONLY_MY", False):
+            lines = insights.day_lines(self.DAY)
+        self.assertEqual(len(lines), 5)
+
+
 class SearchIndexTest(unittest.TestCase):
     def setUp(self):
         _write_day("2026-12-14", [

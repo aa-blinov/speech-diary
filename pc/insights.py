@@ -37,6 +37,7 @@ import uuid
 
 import config
 import searchindex
+import speaker
 import store
 import textsearch
 
@@ -459,11 +460,14 @@ def parse_json(text):
 # ---------------------------------------------------------------------------
 # Day text and chunks
 
-def day_lines(date):
+NAME_RE = re.compile(r"^(\d{8})-(\d{6})\.opus$")
+
+
+def _day_rows(date):
     path = config.TRANS / (date + ".jsonl")
     if not path.exists():
         return []
-    lines = []
+    rows = []
     with open(path, encoding="utf-8") as f:
         for line in f:
             if not line.strip():
@@ -472,13 +476,79 @@ def day_lines(date):
                 r = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if r.get("hidden"):
-                continue
-            text = (r.get("text") or "").strip()
-            if not text:
-                continue
-            hhmm = (r.get("start") or "")[11:16]
-            lines.append(f"{hhmm} {text}")
+            if isinstance(r, dict):
+                rows.append(r)
+    return rows
+
+
+def _voice_offset(r):
+    """Offset of a row inside its chunk, matching web.mark_off / voice_marks keys."""
+    m = NAME_RE.match(r.get("file") or "")
+    if not m or not r.get("start"):
+        return None
+    try:
+        fs = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+        return round((dt.datetime.fromisoformat(r["start"]) - fs).total_seconds(), 3)
+    except Exception:
+        return None
+
+
+def my_voice_only(rows, marks=None, profile=None, threshold=None):
+    """Keep only the diarist's phrases when a voice profile exists.
+
+    Explicit "не я" marks are always excluded, explicit "это я" marks always
+    kept; other rows need `sim >= threshold` (config llm_voice_threshold,
+    default 0.45, the same default as the dashboard's voice filter). Rows
+    without a score (too short to embed) stay; without a profile nothing is
+    filtered. Hidden rows are skipped.
+    """
+    if not rows:
+        return []
+    if not config.LLM_ONLY_MY:
+        return [r for r in rows if not r.get("hidden")]
+    if profile is None:
+        profile = speaker.load_profile()
+    if profile is None:
+        return [r for r in rows if not r.get("hidden")]
+    thr = config.LLM_VOICE_THRESHOLD if threshold is None else threshold
+    if marks is None:
+        files = sorted({r.get("file") for r in rows if r.get("file")})
+        try:
+            marks = store.get_marks(files) if files else {}
+        except Exception:
+            marks = {}
+    out = []
+    for r in rows:
+        if r.get("hidden"):
+            continue
+        off = _voice_offset(r)
+        mark = marks.get((r.get("file"), off)) if off is not None else None
+        if mark == "neg":
+            continue
+        if mark == "me":
+            out.append(r)
+            continue
+        sim = r.get("sim")
+        if sim is not None and sim < thr:
+            continue
+        out.append(r)
+    return out
+
+
+def day_lines(date, mine_only=None):
+    """`HH:MM text` lines for the LLM; hidden and (by default) non-me rows excluded."""
+    rows = [r for r in _day_rows(date) if not r.get("hidden")]
+    if mine_only is None:
+        mine_only = True
+    if mine_only:
+        rows = my_voice_only(rows)
+    lines = []
+    for r in rows:
+        text = (r.get("text") or "").strip()
+        if not text:
+            continue
+        hhmm = (r.get("start") or "")[11:16]
+        lines.append(f"{hhmm} {text}")
     return lines
 
 
@@ -938,8 +1008,16 @@ def answer_question(question):
         candidates = searchindex.search_any(stems, limit=1500)
     except Exception:
         candidates = None
+    profile = speaker.load_profile()
     if candidates is not None:
+        # the FTS index also contains other voices: keep only the diarist's rows
+        allowed = {}
+        for d in {c[0] for c in candidates}:
+            allowed[d] = {(r.get("start") or "", (r.get("text") or "").strip())
+                          for r in my_voice_only(_day_rows(d), profile=profile)}
         for date, start_ts, text in candidates:
+            if (start_ts, text.strip()) not in allowed.get(date, set()):
+                continue
             score = textsearch.match_score(text, stems)
             if score > 0:
                 scored.append((score, date, start_ts, text))
@@ -947,18 +1025,11 @@ def answer_question(question):
         for path in sorted(config.TRANS.glob("*.jsonl"), reverse=True):
             date = path.stem
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except OSError:
+                rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+                        if line.strip()]
+            except Exception:
                 continue
-            for line in lines:
-                if not line.strip():
-                    continue
-                try:
-                    r = json.loads(line)
-                except Exception:
-                    continue
-                if r.get("hidden"):
-                    continue
+            for r in my_voice_only(rows, profile=profile):
                 text = (r.get("text") or "").strip()
                 if not text:
                     continue

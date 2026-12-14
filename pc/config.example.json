@@ -29,5 +29,7 @@
   "s3_audio_keep_days": 0,
   "s3_sync_hours": 1,
   "llm_refresh_hours": 6,
-  "llm_max_tokens": 6000
+  "llm_max_tokens": 6000,
+  "llm_only_my": true,
+  "llm_voice_threshold": 0.45
 }

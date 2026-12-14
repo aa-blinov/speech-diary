@@ -105,6 +105,10 @@ LLM_MAX_TOKENS = int(opt("llm_max_tokens", 6000))
 LLM_DELAY = float(opt("llm_delay", 8))
 LLM_REFRESH_HOURS = float(opt("llm_refresh_hours", 6))
 LLM_DAYS = int(opt("llm_days", 3))
+# Only the diarist's own phrases go to the LLM (voice profile + "не я" marks).
+# Without a voice profile there is nothing to filter by, so all visible rows go.
+LLM_ONLY_MY = str(opt("llm_only_my", "1")).strip().lower() not in ("0", "false", "no", "off")
+LLM_VOICE_THRESHOLD = float(opt("llm_voice_threshold", 0.45))
 
 
 def adb_args():

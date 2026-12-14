@@ -152,6 +152,8 @@ cp config.example.json config.local.json
 | `denoise_mix` | RNNoise blend 0..1, default 0.8; raw audio still feeds voice embeddings and is never changed |
 | `llm_key` | OpenCode Go API key for day insights (empty: insights off) |
 | `llm_models` | comma-separated model list, free ones by default |
+| `llm_only_my` | send only the diarist's voice to the LLM (default `true`; needs a voice profile) |
+| `llm_voice_threshold` | minimum voice similarity for LLM rows (default `0.45`, same default as the feed's voice filter) |
 | `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |
 | `access_token` | optional shared secret; when set, every page and API call needs it |
 | `backup_keep` | how many daily backup zips to keep in `backups/` (default 10) |

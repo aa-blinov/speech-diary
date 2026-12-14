@@ -151,6 +151,16 @@ the chunk list for one second. `pipeline.py` keeps a live chunk in-process and
 uses `ProcessPoolExecutor` workers (up to 3, `asr_workers=0` auto) only for a
 backlog of 6+ waiting chunks.
 
+LLM input is filtered to the diarist's voice (`insights.my_voice_only`,
+`llm_only_my` on by default): explicit "не я" marks are excluded, explicit
+"это я" marks are kept, and other rows need `sim >= llm_voice_threshold`
+(default 0.45, matching the feed's default voice filter). Rows without a score
+(too short to embed) stay, hidden rows never reach the LLM, and without a voice
+profile nothing is filtered. The same filter applies to day summaries, the
+digest/covered counts and archive Q&A context. The dashboard's local slider is
+not uploaded; change `llm_voice_threshold` in `config.local.json` and restart
+the watcher/dashboard, then rebuild the day to apply it immediately.
+
 LLM calls fall back model-to-model without sleeping inside a round, wait once
 between rounds (honouring `Retry-After`, capped, plus jitter), and keep
 `llm_ranking` in `settings`: last successful model first, fresh models in
