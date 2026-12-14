@@ -29,6 +29,14 @@ export type Insights = {
 		promises: string[];
 		decisions: string[];
 		ideas: string[];
+		people?: string[];
+		places?: string[];
+		money?: string[];
+		health?: string[];
+		open?: string[];
+		curious?: string[];
+		quote?: string;
+		mood?: { label?: string; energy?: number | null };
 	} | null;
 	errors?: { status?: number; body?: string; error?: string }[];
 };

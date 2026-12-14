@@ -44,8 +44,8 @@ SYSTEM = (
     "Ты разбираешь личный дневник речи. Тебе дают расшифровку за день, "
     "иногда с ошибками распознавания и чужими репликами.\n"
     "Верни строго JSON без markdown и пояснений, по-русски, коротко. "
-    "Не выдумывай факты. Если чего-то нет — пустой массив.\n"
-    "Правила списков:\n"
+    "Не выдумывай факты: если чего-то нет — пустой массив или пустая строка.\n"
+    "Правила:\n"
     "- summary: 2-3 предложения о том, чем был занят день, без перечисления всего.\n"
     "- topics: 3-5 коротких тем.\n"
     "- tasks: только действия, которые человек собирается сделать. Не включай "
@@ -53,29 +53,47 @@ SYSTEM = (
     "- promises: только то, что человек обещал сделать сам («я сделаю», «позвоню»).\n"
     "- decisions: только то, что действительно решили.\n"
     "- ideas: только предложения и задумки, которые обсуждали.\n"
+    "- people: имена людей, о которых говорили (только имена, без описаний).\n"
+    "- places: города, места, заведения, адреса.\n"
+    "- money: суммы, покупки, оплаты, подписки, долги — с числом, если оно было.\n"
+    "- health: сон, самочувствие, симптомы, врачи, спорт.\n"
+    "- open: вопросы, которые остались нерешёнными («надо уточнить», «непонятно»).\n"
+    "- curious: необычное, смешное, странное или удивительное, что человек сказал "
+    "или заметил. Не выдумывай, только реальные цитаты по смыслу.\n"
+    "- quote: одна самая живая или смешная фраза дня, дословно.\n"
+    "- mood: {label: одно слово о состоянии дня, energy: 1-5}.\n"
     "В каждом списке не больше 5 пунктов, каждый — одна короткая фраза.\n"
     'Схема: {"summary": "...", "topics": ["..."], "tasks": ["..."], '
-    '"promises": ["..."], "decisions": ["..."], "ideas": ["..."]}'
+    '"promises": ["..."], "decisions": ["..."], "ideas": ["..."], '
+    '"people": ["..."], "places": ["..."], "money": ["..."], "health": ["..."], '
+    '"open": ["..."], "curious": ["..."], "quote": "...", '
+    '"mood": {"label": "...", "energy": 3}}'
 )
 
 SYSTEM_INCR = (
     "Ты ведёшь итоги дня по мере поступления речи. На вход приходит JSON: "
     '"current" — текущие итоги дня, "new" — новые фразы с метками времени.\n'
     "Обнови итоги, а не пересказывай заново: сохрани всё, что ещё актуально, "
-    "добавь новое, убери дубли и отменённое. Старые задачи, решения и идеи "
-    "не выбрасывай без причины.\n"
-    "Верни строго JSON той же схемы, без markdown, по-русски, коротко. "
-    "summary — 2-3 предложения обо всём дне, topics — 3-5 тем, "
-    "в каждом списке не больше 5 пунктов."
+    "добавь новое, убери дубли и отменённое. Старые задачи, решения, идеи, люди "
+    "и места не выбрасывай без причины.\n"
+    "Верни строго JSON той же схемы (summary, topics, tasks, promises, decisions, "
+    "ideas, people, places, money, health, open, curious, quote, mood), без "
+    "markdown, по-русски, коротко. summary — 2-3 предложения обо всём дне, "
+    "topics — 3-5 тем, в каждом списке не больше 5 пунктов. quote и mood "
+    "обнови по всему дню, а не только по новым фразам."
 )
 
 MERGE = (
     "Ниже — выжимки из нескольких частей одного дня. Сведи их в один JSON по "
-    "той же схеме. Убери повторы и обрывки, в каждом списке оставь не больше 5 "
-    "самых важных пунктов, ничего не добавляй."
+    "той же схеме: summary, topics, tasks, promises, decisions, ideas, people, "
+    "places, money, health, open, curious, quote, mood. Убери повторы и обрывки, "
+    "в каждом списке оставь не больше 5 самых важных пунктов, ничего не добавляй."
 )
 
-FIELDS = ("topics", "tasks", "promises", "decisions", "ideas")
+FIELDS = ("topics", "tasks", "promises", "decisions", "ideas",
+          "people", "places", "money", "health", "open", "curious")
+
+MOOD_ENERGY = (1, 5)
 
 
 class LlmError(Exception):
@@ -220,11 +238,16 @@ def split_chunks(text, size=CHUNK_CHARS, cap=MAX_CHUNKS):
 
 
 def merge_local(parts):
-    out = {"summary": "", "topics": [], "tasks": [], "promises": [], "decisions": [], "ideas": []}
+    out = {"summary": "", "quote": "", "mood": {},
+           **{f: [] for f in FIELDS}}
     summaries = []
     for p in parts:
         if p.get("summary"):
             summaries.append(clean_item(p["summary"], 400))
+        if p.get("quote") and not out["quote"]:
+            out["quote"] = clean_item(p["quote"], 200)
+        if isinstance(p.get("mood"), dict) and p["mood"].get("label"):
+            out["mood"] = p["mood"]
         for field in FIELDS:
             for item in p.get(field) or []:
                 s = clean_item(item)
@@ -325,7 +348,17 @@ def _clean(data):
                 continue
             seen.add(low)
             items.append(s)
-        cleaned[field] = items[:6]
+        cleaned[field] = items[:6 if field == "topics" else 5]
+    cleaned["quote"] = clean_item(data.get("quote", ""), 220)
+    mood = data.get("mood") if isinstance(data.get("mood"), dict) else {}
+    label = clean_item(mood.get("label", ""), 40)
+    try:
+        energy = int(mood.get("energy"))
+    except (TypeError, ValueError):
+        energy = None
+    if energy is not None:
+        energy = min(MOOD_ENERGY[1], max(MOOD_ENERGY[0], energy))
+    cleaned["mood"] = {"label": label, "energy": energy}
     return cleaned
 
 

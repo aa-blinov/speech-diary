@@ -106,6 +106,19 @@
 	});
 	const viewingOld = $derived(viewId != null && versions.some((v) => v.id === viewId));
 	const running = $derived(ins?.status === 'running');
+
+	function extras(): [string, string[]][] {
+		const d = data;
+		if (!d) return [];
+		const groups: [string, string[]][] = [
+			['люди', d.people ?? []],
+			['места', d.places ?? []],
+			['деньги', d.money ?? []],
+			['здоровье', d.health ?? []],
+			['открытые вопросы', d.open ?? []]
+		];
+		return groups.filter((g) => g[1].length > 0);
+	}
 </script>
 
 <section aria-label="Итоги дня" class="min-w-0">
@@ -184,7 +197,31 @@
 	{#if data}
 		<div class={running ? 'opacity-50' : ''}>
 			<p class="mt-3 text-[14px] leading-relaxed text-[#e7dfcf]">{data.summary}</p>
-			{#if data.topics?.length}<p class="mt-2 text-[11px] text-[#a49e8e]">{data.topics.join(' · ')}</p>{/if}
+
+			{#if data.topics?.length}
+				<ul class="mt-3 divide-y divide-[#1e272f] border-y border-[#1e272f] text-[12px] leading-snug text-[#bcb6a6]">
+					{#each data.topics as t (t)}
+						<li class="py-1.5">{t}</li>
+					{/each}
+				</ul>
+			{/if}
+
+			{#if data.mood?.label || data.mood?.energy}
+				<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-[#a49e8e]">
+					{#if data.mood?.label}
+						<span>состояние: <span class="text-[#e7dfcf]">{data.mood.label}</span></span>
+					{/if}
+					{#if data.mood?.energy}
+						<span>энергия: <span class="tabular-nums text-[#e7dfcf]">{data.mood.energy}/5</span></span>
+					{/if}
+				</div>
+			{/if}
+
+			{#if data.quote}
+				<blockquote class="mt-3 border-l-2 border-[#e2674c]/60 pl-3 text-[12px] italic leading-snug text-[#f2ecdd]">
+					«{data.quote}»
+				</blockquote>
+			{/if}
 
 			{#if data.tasks?.length}
 				<div class="mt-5 border-t border-[#26313a] pt-3">
@@ -217,6 +254,33 @@
 					</div>
 				{/if}
 			{/each}
+
+			{#if data.curious?.length}
+				<div class="mt-5 border-t border-[#26313a] pt-3">
+					<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">необычное</div>
+					<ul class="mt-1.5 space-y-1">
+						{#each data.curious as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
+					</ul>
+				</div>
+			{/if}
+
+			{#if extras().length}
+				<details class="mt-5 border-t border-[#26313a] pt-3 text-[12px]">
+					<summary class="cursor-pointer select-none text-[11px] text-[#a49e8e] hover:text-[#bcb6a6]">
+						люди, места, деньги и прочее
+					</summary>
+					<div class="mt-3 space-y-4">
+						{#each extras() as g (g[0])}
+							<div>
+								<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">{g[0]}</div>
+								<ul class="mt-1 space-y-1">
+									{#each g[1] as it (it)}<li class="leading-snug text-[#e7dfcf]">{it}</li>{/each}
+								</ul>
+							</div>
+						{/each}
+					</div>
+				</details>
+			{/if}
 
 			<div class="mt-5 flex items-baseline gap-3 border-t border-[#26313a] pt-3 text-[11px] text-[#6f7768]">
 				<span>собрано {ins?.at ? hhmmss(ins.at) : ''}</span>

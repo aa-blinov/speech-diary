@@ -182,8 +182,10 @@ old for the SvelteKit bundle.
 ## Day insights
 
 The dashboard can turn a day of speech into a short summary plus lists of
-topics, tasks, promises, decisions and ideas. It runs on the OpenCode Go
-gateway with free models and retries.
+topics, tasks, promises, decisions and ideas. It also pulls out people, places,
+money, health, open questions, one striking quote, the day's mood with an
+energy score, and "необычное" — odd, funny or surprising things that were said.
+It runs on the OpenCode Go gateway with free models and retries.
 
 Get a key at [opencode.ai/console](https://opencode.ai/console) and put it into
 `pc/config.local.json`:
