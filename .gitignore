@@ -15,6 +15,9 @@ pc/rerate.state.json
 pc/pipeline-watch.log
 pc/insights/
 pc/insights.log
+pc/diary.db
+pc/diary.db-wal
+pc/diary.db-shm
 pc/voice_profile.npy
 pc/config.local.json
 

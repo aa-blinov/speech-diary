@@ -159,6 +159,18 @@ cp config.example.json config.local.json
 - **Linux/macOS:** cron for the pipeline, a systemd unit for `web.py` with
   `Restart=always`.
 
+## Dashboard
+
+Three sections, one job each, addressable by hash:
+
+- **сейчас** — what is happening right now: recording state, the latest phrase,
+  today's feed, the voice filter. The date picker is hidden here on purpose.
+- **история** — any day, plus search across every transcript. A query scans the
+  JSONL files server-side and returns matches with date and time.
+- **итоги** — the day in a paragraph, then topics, tasks, promises, decisions and
+  ideas; tasks are checkboxes that persist, and every build attempt is listed
+  under "история сборок" with time, status, model and duration.
+
 ## Day insights
 
 The dashboard can turn a day of speech into a short summary plus lists of
@@ -179,7 +191,7 @@ python insights.py --probe
 ```
 
 The default model chain is `subq-savant-1.4-free`, `muse-ember-1.1-free`,
-`iceman-contributor-free`. Every model is tried in order, then the whole chain
+`muse-spark-1.3-contributor`. Every model is tried in order, then the whole chain
 is retried with backoff; 429 waits, 5xx retries, 401/403 stops and tells the
 dashboard that the key is not accepted. `llm_models` overrides the chain.
 
@@ -188,9 +200,13 @@ reduced into one answer, because free models dislike long contexts. Chunks are
 processed in one batch with pauses between calls: free models are slow and
 quota-bound, so bursts only produce 429s. `run_insights.bat` runs the batch, and
 a scheduled task repeats it every six hours; a day is rebuilt at most once per
-`llm_refresh_hours` (6) unless the button forces it. Results are cached in
-`insights/YYYY-MM-DD.json` and keyed by a hash of the text, so a page refresh
-costs nothing; "обновить" forces a rebuild. The key never reaches the browser.
+`llm_refresh_hours` (6) unless "пересобрать" forces it.
+
+Results are stored in `diary.db` (SQLite, WAL), not in loose JSON: the day
+result, every build attempt and the task checkboxes. A crash costs at most the
+last transaction, and the build log is append-only, so each attempt keeps its
+time, status, model and duration under "история сборок". The key never reaches
+the browser.
 
 Free models spend their budget on reasoning before answering, so `llm_max_tokens`
 defaults to 6000; an empty answer counts as a failure and the next model is
@@ -243,6 +259,7 @@ pc/
   rerate.py          recompute voice similarity after enrollment
   insights.py        day summary and lists through OpenCode Go
   run_insights.bat   batch run for the scheduler
+  store.py           SQLite: insights, build log, task checkboxes
   web.py             HTTP API and static dashboard
   speaker.py         CAM++ embeddings and the voice profile
   report.py          plain-text daily summary

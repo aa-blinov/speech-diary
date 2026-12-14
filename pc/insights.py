@@ -23,6 +23,7 @@ import urllib.request
 import uuid
 
 import config
+import store
 
 OUT_DIR = config.ROOT / "insights"
 LOCK = config.ROOT / "insights.lock"
@@ -272,18 +273,12 @@ def needs(date, force=False):
     if len(text) < 400:
         return None
     digest = digest_of(text)
-    path = OUT_DIR / (date + ".json")
-    cache = {}
-    if path.exists():
-        try:
-            cache = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            cache = {}
+    cache = store.get_insight(date) or {}
     if not force:
         if cache.get("hash") == digest and cache.get("status") == "ok":
             return None
         if cache.get("status") in ("ok", "error", "empty"):
-            age = time.time() - float(cache.get("at", 0))
+            age = time.time() - float(cache.get("at") or 0)
             if age < config.LLM_REFRESH_HOURS * 3600:
                 return None
     return digest
@@ -304,32 +299,26 @@ def _build(date, force=False):
         return {"status": "empty", "date": date}
 
     digest = digest_of(text)
-
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    path = OUT_DIR / (date + ".json")
-    cached = {}
-    if path.exists():
-        try:
-            cached = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            cached = {}
+    cached = store.get_insight(date) or {}
     if not force and cached.get("hash") == digest and cached.get("status") == "ok":
         return cached
 
     key = api_key()
-    base = {"date": date, "hash": digest, "status": "running", "at": time.time(),
-            "model": None, "data": None, "errors": []}
-    path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
-
     if not key:
-        base.update(status="error", errors=[{"error": "no key"}])
-        path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
-        return base
+        rec = {"date": date, "hash": digest, "status": "error", "model": None,
+               "at": time.time(), "data": None, "errors": [{"error": "no key"}]}
+        store.put_insight(date, digest, "error", None, None, rec["errors"])
+        return rec
+
+    chunks = split_chunks(text)
+    build_id = store.start_build(date, len(chunks))
+    started = time.time()
+    store.put_insight(date, digest, "running", None, None, [])
 
     session = "ses_" + uuid.uuid4().hex[:24]
     log = []
+    model = None
     try:
-        chunks = split_chunks(text)
         parts = []
         for i, chunk in enumerate(chunks):
             part = None
@@ -341,7 +330,6 @@ def _build(date, force=False):
                         key, session, config.LLM_MODELS, log,
                     )
                     part = parse_json(answer)
-                    base["model"] = model
                     break
                 except Exception as e:
                     log.append({"chunk": i, "attempt": attempt, "error": str(e)[:200]})
@@ -367,14 +355,22 @@ def _build(date, force=False):
                 seen.add(low)
                 items.append(s)
             cleaned[field] = items[:6]
-        base.update(status="ok", data=cleaned, errors=log[-6:])
+        store.put_insight(date, digest, "ok", model, cleaned, log[-6:])
+        store.finish_build(build_id, "ok", model)
+        return {"status": "ok", "date": date, "model": model, "data": cleaned,
+                "at": time.time(), "errors": log[-6:]}
     except LlmError as e:
-        base.update(status="error", errors=[{"status": e.status, "body": e.body[:300]}])
+        errors = [{"status": e.status, "body": e.body[:300]}]
+        store.put_insight(date, digest, "error", model, None, errors)
+        store.finish_build(build_id, "error", model, f"{e.status}: {e.body[:200]}")
+        return {"status": "error", "date": date, "model": model, "data": None,
+                "at": time.time(), "errors": errors}
     except Exception as e:
-        base.update(status="error", errors=[{"error": str(e)[:300]}])
-
-    path.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
-    return base
+        errors = [{"error": str(e)[:300]}]
+        store.put_insight(date, digest, "error", model, None, errors)
+        store.finish_build(build_id, "error", model, str(e)[:300])
+        return {"status": "error", "date": date, "model": model, "data": None,
+                "at": time.time(), "errors": errors}
 
 
 def probe():
@@ -411,10 +407,6 @@ def queue():
             results.append({"date": day, "status": result.get("status")})
             if i < len(days) - 1:
                 time.sleep(config.LLM_DELAY * 3)
-        OUT_DIR.mkdir(parents=True, exist_ok=True)
-        (OUT_DIR / "queue.json").write_text(
-            json.dumps({"at": time.time(), "results": results}, ensure_ascii=False),
-            encoding="utf-8")
         print(json.dumps(results, ensure_ascii=False))
         return 0
     finally:
@@ -431,6 +423,11 @@ def main():
 
     if args.probe:
         sys.exit(probe())
+
+    migrated = store.migrate_json()
+    if migrated:
+        print(f"migrated {migrated} insight files into diary.db")
+
     if args.queue:
         sys.exit(queue())
 

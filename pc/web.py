@@ -23,6 +23,7 @@ import numpy as np
 import speaker
 import config
 import profanity
+import store
 
 AUDIO = str(config.AUDIO)
 TRANS = str(config.TRANS)
@@ -155,6 +156,31 @@ def load_segments(date):
 def dates_available():
     ds = [os.path.basename(p)[:-6] for p in glob.glob(os.path.join(TRANS, "*.jsonl"))]
     return sorted(d for d in ds if DATE_RE.match(d))
+
+
+def search_transcripts(term, limit=50):
+    """Substring search across every day, newest first."""
+    q = (term or "").strip().lower()
+    if len(q) < 2:
+        return []
+    hits = []
+    for path in sorted(glob.glob(os.path.join(TRANS, "*.jsonl")), reverse=True):
+        date = os.path.basename(path)[:-6]
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip() or q not in line.lower():
+                        continue
+                    row = json.loads(line)
+                    text = row.get("text") or ""
+                    if q not in text.lower():
+                        continue
+                    hits.append({"date": date, "t": row["start"][11:19], "text": text})
+                    if len(hits) >= limit:
+                        return hits
+        except Exception:
+            continue
+    return hits
 
 
 def tail(path, n=8):
@@ -315,6 +341,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path == "/api/tasks":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n) or b"{}")
+                store.set_task(req["date"], req["text"], bool(req.get("done")))
+                self._json({"ok": True})
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            return
         if self.path == "/api/insights":
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -323,13 +358,9 @@ class Handler(BaseHTTPRequestHandler):
                 req = {}
             date = req.get("date") or (dates_available() or [dt.date.today().isoformat()])[-1]
             force = bool(req.get("force"))
-            path = config.ROOT / "insights" / (date + ".json")
-            try:
-                current = json.loads(path.read_text(encoding="utf-8"))
-            except Exception:
-                current = {}
+            current = store.get_insight(date) or {}
             if (not force and current.get("status") == "running"
-                    and time.time() - float(current.get("at", 0)) < 1800):
+                    and time.time() - float(current.get("at") or 0) < 1800):
                 self._json({"status": "running"})
                 return
             script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "insights.py")
@@ -389,12 +420,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/insights"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
-            path = config.ROOT / "insights" / (date + ".json")
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except Exception:
-                data = {"status": "none", "date": date}
+            data = store.get_insight(date) or {"status": "none", "date": date}
             self._json(data)
+            return
+        if self.path.startswith("/api/search"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            self._json({"hits": search_transcripts(q.get("q", [""])[0])})
+            return
+        if self.path.startswith("/api/builds"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            date = q.get("date", [""])[0] or None
+            self._json({"builds": store.list_builds(date, 20)})
+            return
+        if self.path.startswith("/api/tasks"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            date = q.get("date", [""])[0]
+            self._json({"tasks": store.get_tasks(date) if date else {}})
             return
         if self.path.startswith("/audio/"):
             name = os.path.basename(self.path[len("/audio/"):])
@@ -434,6 +475,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8090)
     args = ap.parse_args()
+    try:
+        store.migrate_json()
+    except Exception:
+        pass
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     print(f"dashboard on http://0.0.0.0:{args.port}")
     srv.serve_forever()

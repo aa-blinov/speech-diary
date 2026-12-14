@@ -112,6 +112,13 @@ in a background process after each enrollment and exposes progress in the API
 | POST | `/api/enroll` | `{file, a, b}` — add a fragment to the profile |
 | GET | `/api/insights?date=YYYY-MM-DD` | cached day insights or their status |
 | POST | `/api/insights` | `{date, force}` — start a background build |
+| GET | `/api/builds?date=YYYY-MM-DD` | build log for the day |
+| GET | `/api/tasks?date=YYYY-MM-DD` | task checkboxes |
+| POST | `/api/tasks` | `{date, text, done}` — tick a task |
+| GET | `/api/search?q=...` | substring search across all transcripts |
 | GET | `/audio/<file>.opus` | serve the original chunk |
+
+Insights, the build log and the checkboxes live in `diary.db` (SQLite, WAL),
+not in loose files: a crash costs at most the last transaction.
 
 Static dashboard files are served from `pc/ui/build`.
