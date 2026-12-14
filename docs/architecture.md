@@ -9,7 +9,8 @@
 /sdcard/rec/<TS>.opus         complete file ──Syncthing──▶ pc/audio/rec/<TS>.opus
 /sdcard/rec/status.json       heartbeat ──────────────────▶ read over adb or from sync
                                                               │
-                                                    pc/pipeline.py (every 10 min)
+                                                    pc/pipeline.py --watch
+                                                    (new file → transcribe)
                                                               │
                                                     pc/transcripts/YYYY-MM-DD.jsonl
                                                               │
@@ -17,7 +18,8 @@
 ```
 
 The file name is the chunk start time in the phone's timezone:
-`20261214-141230.opus`.
+`20261214-141230.opus`. Chunks are one minute long: short enough that a phrase
+reaches the screen about 80 seconds after it was spoken.
 
 ## Why two directories on the phone
 

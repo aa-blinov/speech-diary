@@ -11,7 +11,7 @@
 		date: string; dates: string[]; hours: number[]; totalSec: number; segments: number;
 		feed: Item[]; profile: boolean;
 		last: { t: string; text: string } | null;
-		phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null };
+		phone: { chunks: number; lastAge: number | null; synced: boolean | null; beatAge: number | null; beatSrc: string | null; chunkAge: number | null; chunkLen: number };
 		pipeline: { done: number; pending: number; lastRun: number | null; tail: string[] };
 		diskFreeGB: number | null;
 		rating?: { running: boolean; done: number; total: number; at: number } | null;
@@ -135,8 +135,9 @@
 					{#if live}
 						<span class="text-[#f2ecdd]">пишет</span>
 						{#if st?.phone.chunkAge != null}
+							{@const len = st.phone.chunkLen || 60}
 							<span class="tabular-nums">
-								{st.phone.chunkAge < 300 ? `${clock(st.phone.chunkAge)} / 5:00` : 'кусок закрывается'}
+								{st.phone.chunkAge < len ? `${clock(st.phone.chunkAge)} / ${clock(len)}` : 'кусок закрывается'}
 							</span>
 						{/if}
 					{:else}

@@ -81,25 +81,29 @@ For UI work: `npm run dev` in `ui/` — Vite proxies `/api` and `/audio` to
 
 ## Automation
 
+The primary mode is **watch**: `run_watch.bat` keeps `pipeline.py --watch`
+alive, and it transcribes a chunk a few seconds after the file appears. The
+cost is one resident process holding the ASR model (~1 GB).
+
 ### Windows
 
-Pipeline every 10 minutes:
+Put a shortcut to `windows/start-watcher.vbs` into
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`, fix the path inside
+the `.vbs`, and the watcher starts at logon and restarts itself on failure.
+
+The scheduled task is optional, as a safety net when the watcher is not
+running:
 
 ```bat
 schtasks /create /tn "ASR Pipeline" /tr "C:\speech-diary\pc\run_pipeline.bat" /sc minute /mo 10 /f
 ```
 
-Dashboard at logon: put a shortcut to `windows/start-dashboard.vbs` into
-`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`, and fix the path
-inside the `.vbs`.
+Dashboard at logon: the same, with `windows/start-dashboard.vbs`.
 
 ### Linux / macOS
 
-```cron
-*/10 * * * * cd /opt/speech-diary/pc && ./venv/bin/python pipeline.py >> pipeline.log 2>&1
-```
-
-Dashboard: a systemd unit running `web.py --port 8090` with `Restart=always`.
+A systemd unit running `pipeline.py --watch` with `Restart=always`, plus one for
+`web.py`. The ten-minute cron entry is the fallback, not the main path.
 
 ## What happens step by step
 
@@ -116,6 +120,6 @@ after switching models.
 
 ## Cost
 
-- A 5-minute chunk: ~2 MB opus, 5–30 seconds to transcribe on CPU (int8, RNNT);
+- A one-minute chunk: ~400 KB opus, 5–10 seconds to transcribe on CPU (int8, RNNT);
 - a full day: ~600 MB of audio at 48 kbit/s;
 - RAM: about 1 GB while recognising.

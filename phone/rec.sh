@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Continuous recording in 5-minute chunks plus a heartbeat for the dashboard.
+# Continuous recording in short chunks plus a heartbeat for the dashboard.
 #
 # Locations:
 #   /sdcard/rec_tmp  — the chunk being recorded
@@ -11,7 +11,7 @@
 
 set -u
 
-CHUNK=300          # chunk length in seconds
+CHUNK=60           # chunk length in seconds
 OUT=/sdcard/rec
 TMP=/sdcard/rec_tmp
 HOME_DIR="$HOME"

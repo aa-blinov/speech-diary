@@ -9,8 +9,10 @@ pc/pipeline.log
 pc/web.log
 pc/phone_offset.txt
 pc/pipeline.lock
+pc/watch.lock
 pc/rerate.lock
 pc/rerate.state.json
+pc/pipeline-watch.log
 pc/voice_profile.npy
 pc/config.local.json
 

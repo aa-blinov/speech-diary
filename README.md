@@ -39,7 +39,7 @@ top, the voice score in the right margin.
 
 ## How it works
 
-1. **Recording.** `phone/rec.sh` writes 5-minute chunks to `/sdcard/rec_tmp` and
+1. **Recording.** `phone/rec.sh` writes one-minute chunks to `/sdcard/rec_tmp` and
    moves a chunk to `/sdcard/rec` only after it is closed. Syncthing therefore
    never sees a half-written file.
 2. **Delivery.** Syncthing runs send-only on the phone and receive-only on the
@@ -51,7 +51,7 @@ top, the voice score in the right margin.
 4. **Dashboard.** `pc/web.py` serves the built Svelte frontend and a JSON API on
    port 8090. The page refreshes every 2 seconds and shows whether recording is
    happening *right now* (a heartbeat from the phone), not "the last file was
-   5 minutes ago".
+   a minute ago".
 
 ## Requirements
 
@@ -173,8 +173,10 @@ reconstructed from it. Delete the file to start over.
   drops more than any model swap would fix. Keep it closer.
 - **Other voices.** A TV or a conversation nearby ends up in the transcript.
   The voice profile helps, but it is not magic.
-- **Chunk seams.** Recording goes in 5-minute chunks with about a second of
-  silence between them.
+- **Chunk seams.** Recording goes in one-minute chunks with about a second of
+  silence between them. A word spoken exactly across the seam may be split.
+- **Latency.** About 80 seconds from speech to the feed: one chunk plus a few
+  seconds of transcription.
 - **No root required** — and none of the tricks here depend on it.
 
 ## Layout
@@ -182,7 +184,7 @@ reconstructed from it. Delete the file to start over.
 ```
 pc/
   config.py          paths and identifiers
-  pipeline.py        transcribe new chunks
+  pipeline.py        transcribe new chunks (--watch: as they arrive)
   rerate.py          recompute voice similarity after enrollment
   web.py             HTTP API and static dashboard
   speaker.py         CAM++ embeddings and the voice profile
@@ -191,7 +193,7 @@ pc/
 phone/
   rec.sh             chunked recording and heartbeat
   install.sh         install and autostart
-windows/             startup helper
+windows/             startup helpers for the dashboard and the watcher
 docs/                architecture, setup, voice profile, troubleshooting
 ```
 

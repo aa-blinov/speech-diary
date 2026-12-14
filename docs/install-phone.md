@@ -50,7 +50,7 @@ ls -la /sdcard/rec/*.opus        # finished chunks
 
 ## How recording works
 
-`termux-microphone-record` writes opus at 48 kbit/s mono, in 5-minute chunks:
+`termux-microphone-record` writes opus at 48 kbit/s mono, in one-minute chunks:
 
 ```
 /sdcard/rec_tmp/20261214-141230.opus   ← being written

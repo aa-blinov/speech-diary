@@ -2,7 +2,8 @@
 Turn phone recordings into text: opus -> 16 kHz wav -> GigaAM v4 e2e RNNT + VAD -> JSONL.
 
 Usage:
-    python pipeline.py            # process everything new
+    python pipeline.py            # process everything new, then exit
+    python pipeline.py --watch    # stay alive, process chunks as they arrive
     python pipeline.py --pull     # pull new files from the phone over adb first
     python pipeline.py --all      # reprocess every file
 
@@ -32,10 +33,40 @@ OUT = str(config.TRANS)
 STATE = str(config.STATE)
 PHONE_OFFSET = str(config.PHONE_OFFSET)
 FFMPEG = config.FFMPEG
-ADB = config.ADB
-SERIAL = config.SERIAL
 
 NAME_RE = re.compile(r"^(\d{8})-(\d{6})\.opus$")
+
+MODEL = config.ASR_MODEL
+QUANT = config.ASR_QUANT
+VAD_OPTS = {"min_silence_duration_ms": 450, "speech_pad_ms": 30}
+
+# A chunk in `rec` is complete the moment it appears: the phone writes to
+# rec_tmp and moves the finished file. So a couple of seconds is enough.
+AGE_BATCH = 120
+AGE_WATCH = 3
+WATCH_INTERVAL = 4
+WATCH_LOCK = str(config.ROOT / "watch.lock")
+
+# English fillers produced by the multilingual model -> Russian equivalents
+FILLERS = {
+    "mm-hmm": "Угу.", "mhm": "Угу.", "uh-huh": "Угу.", "uh": "Э.", "um": "Э.",
+    "okay": "Ок.", "ok": "Ок.", "yeah": "Да.", "yes": "Да", "no": "Нет.",
+    "er": "Э.", "ah": "А.", "oh": "О.", "ohh": "О.", "hmm": "М-м.", "mm": "М-м.",
+}
+CYR = re.compile(r"[А-Яа-яЁё]")
+
+_model = None
+_vad = None
+
+
+def get_model():
+    """Load the ASR model once, even when the pipeline runs in a loop."""
+    global _model, _vad
+    if _model is None:
+        import onnx_asr
+        _model = onnx_asr.load_model(MODEL, quantization=QUANT)
+        _vad = onnx_asr.load_vad("silero-vad")
+    return _model, _vad
 
 
 def pull():
@@ -82,19 +113,6 @@ def acquire_lock():
         return False
 
 
-MODEL = config.ASR_MODEL
-QUANT = config.ASR_QUANT
-VAD_OPTS = {"min_silence_duration_ms": 450, "speech_pad_ms": 30}
-
-# English fillers produced by the multilingual model -> Russian equivalents
-FILLERS = {
-    "mm-hmm": "Угу.", "mhm": "Угу.", "uh-huh": "Угу.", "uh": "Э.", "um": "Э.",
-    "okay": "Ок.", "ok": "Ок.", "yeah": "Да.", "yes": "Да", "no": "Нет.",
-    "er": "Э.", "ah": "А.", "oh": "О.", "ohh": "О.", "hmm": "М-м.", "mm": "М-м.",
-}
-CYR = re.compile(r"[А-Яа-яЁё]")
-
-
 def clean_text(t):
     t = re.sub(r"\s+", " ", t).strip()
     low = t.lower().strip(" .,!?-")
@@ -105,16 +123,7 @@ def clean_text(t):
     return t
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--pull", action="store_true")
-    ap.add_argument("--all", action="store_true", help="reprocess every file")
-    args = ap.parse_args()
-
-    if not acquire_lock():
-        print("already running")
-        return
-
+def update_phone_offset():
     try:
         out = subprocess.run(config.adb_args() + ["shell", "date", "+%z"],
                              capture_output=True, text=True, timeout=8).stdout.strip()
@@ -125,76 +134,77 @@ def main():
     except Exception:
         pass
 
-    if args.pull:
-        pull()
 
-    os.makedirs(OUT, exist_ok=True)
-    done = load_state()
+def run_once(pull_first=False, reprocess_all=False, min_age=AGE_BATCH):
+    """One pass over the new chunks. Returns how many files were processed."""
+    if not acquire_lock():
+        return 0
 
-    files = sorted(f for f in os.listdir(SRC) if NAME_RE.match(f))
-
-    if args.all:
-        done = set()
-        days = {file_start(f).strftime("%Y-%m-%d") for f in files if file_start(f)}
-        for d in sorted(days):
-            open(os.path.join(OUT, d + ".jsonl"), "w", encoding="utf-8").close()
-        save_state(done)
-
-    # skip files touched in the last two minutes: they may still be syncing
-    now = time.time()
-    stable = [f for f in files if now - os.path.getmtime(os.path.join(SRC, f)) > 120]
-    todo = [f for f in stable if f not in done]
-    if not todo:
-        print(f"nothing new (total {len(files)}, ready {len(stable)})")
-        return
-
-    import onnx_asr
-    model = onnx_asr.load_model(MODEL, quantization=QUANT)
-    vad = onnx_asr.load_vad("silero-vad")
-
-    for name in todo:
-        start = file_start(name)
-        src = os.path.join(SRC, name)
-        with tempfile.TemporaryDirectory() as td:
-            wav = os.path.join(td, "a.wav")
-            r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
-                                "-ar", "16000", "-ac", "1", wav], capture_output=True)
-            if r.returncode != 0 or not os.path.exists(wav):
-                print(f"SKIP {name}: ffmpeg failed")
-                continue
-            segs = list(model.with_vad(vad, **VAD_OPTS).recognize(wav))
-            with wave.open(wav, "rb") as w:
-                sr = w.getframerate()
-                raw = w.readframes(w.getnframes())
-            audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-
-        out_path = os.path.join(OUT, start.strftime("%Y-%m-%d.jsonl"))
-        kept = 0
-        with open(out_path, "a", encoding="utf-8") as f:
-            for s in segs:
-                text = clean_text(s.text)
-                # Latin letters without Cyrillic: a hallucination on noise or TV
-                if text and not CYR.search(text) and re.search(r"[A-Za-z]", text):
-                    continue
-                t0 = (start + dt.timedelta(seconds=float(s.start))).isoformat(timespec="milliseconds")
-                t1 = (start + dt.timedelta(seconds=float(s.end))).isoformat(timespec="milliseconds")
-                a = int(float(s.start) * sr)
-                b = int(float(s.end) * sr)
-                sim = speaker.similarity(speaker.embed(audio[a:b]))
-                rec = {"file": name, "start": t0, "end": t1, "text": text}
-                if sim is not None:
-                    rec["sim"] = round(sim, 3)
-                f.write(json.dumps(rec,
-                                   ensure_ascii=False) + "\n")
-                kept += 1
-        done.add(name)
-        save_state(done)
-        print(f"OK {name}: {kept} segments")
-
-
-if __name__ == "__main__":
     try:
-        main()
+        update_phone_offset()
+
+        if pull_first:
+            pull()
+
+        os.makedirs(OUT, exist_ok=True)
+        done = load_state()
+
+        files = sorted(f for f in os.listdir(SRC) if NAME_RE.match(f))
+
+        if reprocess_all:
+            done = set()
+            days = {file_start(f).strftime("%Y-%m-%d") for f in files if file_start(f)}
+            for d in sorted(days):
+                open(os.path.join(OUT, d + ".jsonl"), "w", encoding="utf-8").close()
+            save_state(done)
+
+        # skip files touched a moment ago: they may still be syncing
+        now = time.time()
+        stable = [f for f in files if now - os.path.getmtime(os.path.join(SRC, f)) > min_age]
+        todo = [f for f in stable if f not in done]
+        if not todo:
+            return 0
+
+        model, vad = get_model()
+
+        for name in todo:
+            start = file_start(name)
+            src = os.path.join(SRC, name)
+            with tempfile.TemporaryDirectory() as td:
+                wav = os.path.join(td, "a.wav")
+                r = subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", src,
+                                    "-ar", "16000", "-ac", "1", wav], capture_output=True)
+                if r.returncode != 0 or not os.path.exists(wav):
+                    print(f"SKIP {name}: ffmpeg failed")
+                    continue
+                segs = list(model.with_vad(vad, **VAD_OPTS).recognize(wav))
+                with wave.open(wav, "rb") as w:
+                    sr = w.getframerate()
+                    raw = w.readframes(w.getnframes())
+                audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+            out_path = os.path.join(OUT, start.strftime("%Y-%m-%d.jsonl"))
+            kept = 0
+            with open(out_path, "a", encoding="utf-8") as f:
+                for s in segs:
+                    text = clean_text(s.text)
+                    # Latin letters without Cyrillic: a hallucination on noise or TV
+                    if text and not CYR.search(text) and re.search(r"[A-Za-z]", text):
+                        continue
+                    t0 = (start + dt.timedelta(seconds=float(s.start))).isoformat(timespec="milliseconds")
+                    t1 = (start + dt.timedelta(seconds=float(s.end))).isoformat(timespec="milliseconds")
+                    a = int(float(s.start) * sr)
+                    b = int(float(s.end) * sr)
+                    sim = speaker.similarity(speaker.embed(audio[a:b]))
+                    rec = {"file": name, "start": t0, "end": t1, "text": text}
+                    if sim is not None:
+                        rec["sim"] = round(sim, 3)
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    kept += 1
+            done.add(name)
+            save_state(done)
+            print(f"{time.strftime('%H:%M:%S')} OK {name}: {kept} segments", flush=True)
+        return len(todo)
     finally:
         try:
             os.remove(LOCK)
@@ -202,6 +212,55 @@ if __name__ == "__main__":
             pass
 
 
+def watch_takeover():
+    """Only one watcher at a time: a second one exits instead of doubling CPU and RAM."""
+    try:
+        fd = os.open(WATCH_LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        return True
+    except FileExistsError:
+        try:
+            if time.time() - os.path.getmtime(WATCH_LOCK) > 60:
+                os.remove(WATCH_LOCK)
+                return watch_takeover()
+        except OSError:
+            pass
+        return False
+    except OSError:
+        return True
 
 
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pull", action="store_true")
+    ap.add_argument("--all", action="store_true", help="reprocess every file")
+    ap.add_argument("--watch", action="store_true", help="stay alive and process chunks as they arrive")
+    args = ap.parse_args()
 
+    if not args.watch:
+        run_once(args.pull, args.all)
+        return
+
+    if not watch_takeover():
+        print("another watcher is already running")
+        return 3
+
+    print(f"{time.strftime('%H:%M:%S')} watching {SRC} every {WATCH_INTERVAL}s", flush=True)
+    try:
+        while True:
+            try:
+                os.utime(WATCH_LOCK)
+                run_once(args.pull, args.all, min_age=AGE_WATCH)
+            except Exception as e:
+                print(f"{time.strftime('%H:%M:%S')} ERR {e}", flush=True)
+            time.sleep(WATCH_INTERVAL)
+    finally:
+        try:
+            os.remove(WATCH_LOCK)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

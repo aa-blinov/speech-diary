@@ -40,7 +40,6 @@ Check in order:
 python pipeline.py --pull
 python report.py
 ```
-
 If `state.json` considers a file processed but there are no rows, the chunk was
 silence. To reprocess a day:
 
@@ -60,8 +59,9 @@ python pipeline.py --all
 
 ## "Recording" is shown but no new phrases appear
 
-Expected: a chunk closes every 5 minutes and the pipeline runs on a schedule.
-The delay between saying something and seeing it is up to 7–8 minutes. To hurry:
+Expected: a chunk closes every minute and the watcher transcribes it a few
+seconds later. The delay between saying something and seeing it is about a
+minute and a half. To hurry:
 run `python pipeline.py` by hand.
 
 ## The dashboard does not open from the phone
