@@ -17,7 +17,7 @@ Root и разблокированный загрузчик **не нужны**.
 ```bash
 pkg update
 pkg install termux-api ffmpeg python syncthing git
-git clone https://github.com/<ваш-логин>/speech-diary.git
+git clone https://github.com/aa-blinov/speech-diary.git
 cd speech-diary/phone
 bash install.sh
 ```

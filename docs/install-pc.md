@@ -11,7 +11,7 @@
 ## Установка
 
 ```bash
-git clone https://github.com/<ваш-логин>/speech-diary.git
+git clone https://github.com/aa-blinov/speech-diary.git
 cd speech-diary/pc
 
 python -m venv venv

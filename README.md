@@ -77,7 +77,7 @@ cd phone && bash install.sh
 ## Установка: компьютер
 
 ```bash
-git clone https://github.com/<ваш-логин>/speech-diary.git
+git clone https://github.com/aa-blinov/speech-diary.git
 cd speech-diary/pc
 
 python -m venv venv
@@ -175,7 +175,7 @@ phone/
   rec.sh             запись кусками и heartbeat
   install.sh         установка и автозапуск
 windows/             шаблоны автозапуска
-docs/                подробности: архитектура, установка, разбор ошибок
+docs/                подробности: архитектура, установка, разбор ошибок, деплой
 ```
 
 ## Лицензия
