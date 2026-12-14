@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS tasks (
     at   REAL,
     PRIMARY KEY (date, text)
 );
+CREATE TABLE IF NOT EXISTS insight_versions (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    date  TEXT NOT NULL,
+    at    REAL NOT NULL,
+    model TEXT,
+    hash  TEXT,
+    data  TEXT
+);
+CREATE INDEX IF NOT EXISTS versions_date ON insight_versions(date);
 """
 
 _ready = False
@@ -60,9 +69,23 @@ def conn():
     c.execute("PRAGMA synchronous=NORMAL")
     if not _ready:
         c.executescript(SCHEMA)
+        _migrate_columns(c)
         c.commit()
         _ready = True
     return c
+
+
+def _migrate_columns(c):
+    """Add columns that older databases do not have yet."""
+    additions = {
+        "insights": [("covered", "INTEGER DEFAULT 0"), ("kind", "TEXT")],
+        "insight_versions": [("covered", "INTEGER DEFAULT 0"), ("kind", "TEXT")],
+    }
+    for table, cols in additions.items():
+        have = {row[1] for row in c.execute("PRAGMA table_info(%s)" % table)}
+        for name, decl in cols:
+            if name not in have:
+                c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, decl))
 
 
 def get_insight(date):
@@ -71,7 +94,9 @@ def get_insight(date):
     if not row:
         return None
     out = {"date": row["date"], "hash": row["hash"], "status": row["status"],
-           "model": row["model"], "at": row["at"], "data": None, "errors": []}
+           "model": row["model"], "at": row["at"], "data": None, "errors": [],
+           "covered": row["covered"] if "covered" in row.keys() else 0,
+           "kind": row["kind"] if "kind" in row.keys() else None}
     try:
         out["data"] = json.loads(row["data"]) if row["data"] else None
     except Exception:
@@ -83,17 +108,18 @@ def get_insight(date):
     return out
 
 
-def put_insight(date, hash_, status, model, data, errors, at=None):
+def put_insight(date, hash_, status, model, data, errors, at=None, covered=0, kind="full"):
     at = at or time.time()
     with conn() as c:
         c.execute(
-            "INSERT INTO insights(date, hash, status, model, at, data, errors) "
-            "VALUES(?,?,?,?,?,?,?) ON CONFLICT(date) DO UPDATE SET "
+            "INSERT INTO insights(date, hash, status, model, at, data, errors, covered, kind) "
+            "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(date) DO UPDATE SET "
             "hash=excluded.hash, status=excluded.status, model=excluded.model, "
-            "at=excluded.at, data=excluded.data, errors=excluded.errors",
+            "at=excluded.at, data=excluded.data, errors=excluded.errors, "
+            "covered=excluded.covered, kind=excluded.kind",
             (date, hash_, status, model, at,
              json.dumps(data, ensure_ascii=False) if data is not None else None,
-             json.dumps(errors or [], ensure_ascii=False)),
+             json.dumps(errors or [], ensure_ascii=False), covered, kind),
         )
 
 
@@ -163,3 +189,48 @@ def migrate_json():
             )
         moved += 1
     return moved
+
+
+def add_version(date, at, model, hash_, data, covered=0, kind="full"):
+    """Append-only: every successful build keeps its own snapshot."""
+    with conn() as c:
+        c.execute(
+            "INSERT INTO insight_versions(date, at, model, hash, data, covered, kind) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (date, at, model, hash_, json.dumps(data, ensure_ascii=False) if data is not None else None,
+             covered, kind),
+        )
+
+
+def list_versions(date, limit=50):
+    with conn() as c:
+        rows = c.execute(
+            "SELECT id, date, at, model, data, covered, kind FROM insight_versions "
+            "WHERE date=? ORDER BY id DESC LIMIT ?",
+            (date, limit),
+        ).fetchall()
+    out = []
+    for r in rows:
+        try:
+            data = json.loads(r["data"]) if r["data"] else None
+        except Exception:
+            data = None
+        out.append({"id": r["id"], "date": r["date"], "at": r["at"],
+                    "model": r["model"], "data": data,
+                    "covered": r["covered"], "kind": r["kind"]})
+    return out
+
+
+def seed_versions():
+    """Give the current result a version row once, so the switcher is never empty."""
+    with conn() as c:
+        current = c.execute("SELECT date, at, model, hash, data FROM insights").fetchall()
+        for r in current:
+            has = c.execute("SELECT 1 FROM insight_versions WHERE date=? LIMIT 1",
+                            (r["date"],)).fetchone()
+            if has:
+                continue
+            c.execute(
+                "INSERT INTO insight_versions(date, at, model, hash, data) VALUES(?,?,?,?,?)",
+                (r["date"], r["at"] or 0, r["model"], r["hash"], r["data"]),
+            )

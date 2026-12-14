@@ -424,7 +424,7 @@ a{color:var(--sage);font-size:12px;text-decoration:none;border-bottom:1px solid 
 footer{margin-top:18px;font-size:11px;color:#6f7768}
 </style></head><body><div class="wrap">
 <header><h1>Дневник речи</h1><span class="date">@@DATE@@</span></header>
-<div class="state"><span class="dot @@DOT@@"></span><b>@@STATE@@</b><span class="mono dim">@@CHUNK@@</span><span class="dim">@@SYNCED@@</span></div>
+<div class="state"><span class="dot @@DOT@@"></span><b>@@STATE@@</b><span class="mono dim" id="chunk" data-age="@@AGE@@" data-len="@@LEN@@">@@CHUNK@@</span><span class="dim">@@SYNCED@@</span></div>
 <div class="big">
   <div><span>речи</span>@@MINUTES@@</div>
   <div><span>фраз</span>@@SEGMENTS@@</div>
@@ -436,7 +436,7 @@ footer{margin-top:18px;font-size:11px;color:#6f7768}
 <ul>@@FEED@@</ul>
 <p><a href="/">полный дашборд</a></p>
 <footer>обновляется само · звук и текст остаются на твоих устройствах</footer>
-</div></body></html>"""
+</div><script>(function(){var el=document.getElementById("chunk");if(!el||!el.dataset.age)return;var age=parseFloat(el.dataset.age),len=parseFloat(el.dataset.len),at=Date.now();function f(s){var m=Math.floor(s/60),x=Math.floor(s%60);return m+":"+(x<10?"0":"")+x}setInterval(function(){var a=age+(Date.now()-at)/1000;el.textContent=a<len+2?f(a)+" / "+f(len):"новый кусок"},1000)})();</script></body></html>"""
 
 
 def render_phone():
@@ -447,6 +447,8 @@ def render_phone():
     src = phone.get("beatSrc")
     live = beat is not None and beat < (90 if src == "file" else 32)
     warn = not live and beat is not None and beat < 900
+    age_attr = ""
+    len_attr = str(phone.get("chunkLen") or 60)
     if live:
         state = "пишет"
         dot = "live"
@@ -454,7 +456,11 @@ def render_phone():
         if phone.get("chunkAge") is not None:
             age = int(phone["chunkAge"])
             length = phone.get("chunkLen") or 60
-            chunk = f"{age // 60}:{age % 60:02d} / {length // 60}:{length % 60:02d}"
+            age_attr = str(age)
+            if age < length + 2:
+                chunk = f"{age // 60}:{age % 60:02d} / {length // 60}:{length % 60:02d}"
+            else:
+                chunk = "новый кусок"
     else:
         state = "молчит" if warn else "не на связи"
         dot = "warn" if warn else ""
@@ -477,6 +483,8 @@ def render_phone():
         "@@DOT@@": dot,
         "@@STATE@@": state,
         "@@CHUNK@@": chunk,
+        "@@AGE@@": age_attr,
+        "@@LEN@@": len_attr,
         "@@SYNCED@@": synced,
         "@@MINUTES@@": f"{minutes} мин",
         "@@SEGMENTS@@": str(st["segments"]),
@@ -522,13 +530,18 @@ class Handler(BaseHTTPRequestHandler):
                 req = {}
             date = req.get("date") or (dates_available() or [dt.date.today().isoformat()])[-1]
             force = bool(req.get("force"))
+            full = bool(req.get("full"))
             current = store.get_insight(date) or {}
             if (not force and current.get("status") == "running"
                     and time.time() - float(current.get("at") or 0) < 1800):
                 self._json({"status": "running"})
                 return
             script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "insights.py")
-            args = [sys.executable, script, date] + (["--force"] if force else [])
+            args = [sys.executable, script, date]
+            if force:
+                args.append("--force")
+            if full:
+                args.append("--full")
             try:
                 subprocess.Popen(args, cwd=os.path.dirname(script),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -632,6 +645,11 @@ class Handler(BaseHTTPRequestHandler):
             hits, total = search_transcripts(term, offset, limit, shift=shift)
             self._json({"hits": hits, "total": total, "offset": offset})
             return
+        if self.path.startswith("/api/versions"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
+            self._json({"date": date, "versions": store.list_versions(date)})
+            return
         if self.path.startswith("/api/builds"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             date = q.get("date", [""])[0] or None
@@ -691,6 +709,7 @@ def main():
     args = ap.parse_args()
     try:
         store.migrate_json()
+        store.seed_versions()
     except Exception:
         pass
     srv = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)

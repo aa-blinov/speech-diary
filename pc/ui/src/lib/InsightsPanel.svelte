@@ -7,6 +7,8 @@
 
 	let ins = $state<Insights | null>(null);
 	let builds = $state<Build[]>([]);
+	let versions = $state<{ id: number; at: number; model: string | null; data: any; kind?: string | null; covered?: number }[]>([]);
+	let viewId = $state<number | null>(null);
 	let tasksDone = $state<Record<string, boolean>>({});
 	let loaded = $state(false);
 	let gen = 0;
@@ -15,15 +17,18 @@
 		const my = ++gen;
 		const date = encodeURIComponent(day);
 		try {
-			const [i, b, t] = await Promise.all([
+			const [i, b, t, v] = await Promise.all([
 				fetch('/api/insights?date=' + date).then((r) => r.json()),
 				fetch('/api/builds?date=' + date).then((r) => r.json()),
-				fetch('/api/tasks?date=' + date).then((r) => r.json())
+				fetch('/api/tasks?date=' + date).then((r) => r.json()),
+				fetch('/api/versions?date=' + date).then((r) => r.json())
 			]);
 			if (my !== gen) return;
 			ins = i;
 			builds = b.builds ?? [];
 			tasksDone = t.tasks ?? {};
+			versions = v.versions ?? [];
+			if (viewId != null && !versions.some((x) => x.id === viewId)) viewId = null;
 		} catch {
 			if (my === gen) ins = null;
 		} finally {
@@ -35,6 +40,8 @@
 		day;
 		ins = null;
 		builds = [];
+		versions = [];
+		viewId = null;
 		tasksDone = {};
 		loaded = false;
 		load();
@@ -47,14 +54,15 @@
 		return () => clearInterval(id);
 	});
 
-	async function build(force = true) {
+	async function build(force = true, full = false) {
 		const date = day;
+		viewId = null;
 		ins = { status: 'running', date, data: ins?.data };
 		try {
 			await fetch('/api/insights', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ date, force })
+				body: JSON.stringify({ date, force, full })
 			});
 		} catch {
 			load();
@@ -89,7 +97,14 @@
 		const s = Math.round(b.finished - b.started);
 		return s < 60 ? `${s} с` : `${Math.floor(s / 60)} мин ${s % 60} с`;
 	}
-	const data = $derived(ins?.data ?? null);
+	const data = $derived.by(() => {
+		if (viewId != null) {
+			const v = versions.find((x) => x.id === viewId);
+			if (v?.data) return v.data;
+		}
+		return ins?.data ?? null;
+	});
+	const viewingOld = $derived(viewId != null && versions.some((v) => v.id === viewId));
 	const running = $derived(ins?.status === 'running');
 </script>
 
@@ -97,13 +112,41 @@
 	<div class="flex items-baseline gap-3 border-b border-[#26313a] pb-2">
 		<h2 class="text-[14px] text-[#f2ecdd]">Итоги дня</h2>
 		<button
-			onclick={() => build(true)}
+			onclick={() => build(true, true)}
 			disabled={running}
-			class="ml-auto px-1 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+			class="ml-auto px-1 text-[11px] text-[#a49e8e] transition hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
+			title="Пересобрать день с начала, без опоры на прошлую версию"
+		>
+			с нуля
+		</button>
+		<button
+			onclick={() => build(true, false)}
+			disabled={running}
+			class="px-1 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-9"
 		>
 			пересобрать
 		</button>
 	</div>
+
+	{#if versions.length > 0}
+		<div class="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[11px] text-[#a49e8e]">
+			<span>версии</span>
+			{#each versions as v (v.id)}
+				<button
+					onclick={() => (viewId = v.id)}
+					title={v.kind === 'full' ? 'полная сборка' : 'дополнение'}
+					class="tabular-nums transition {viewId === v.id ? 'text-[#e2674c]' : 'hover:text-[#f2ecdd]'}"
+				>
+					{hhmmss(v.at)}{v.kind === 'full' ? '*' : ''}
+				</button>
+			{/each}
+			{#if viewingOld}
+				<button onclick={() => (viewId = null)} class="ml-auto text-[#bcb6a6] transition hover:text-[#f2ecdd]">
+					к последней
+				</button>
+			{/if}
+		</div>
+	{/if}
 
 	{#if running}
 		<p class="mt-3 inline-flex items-center gap-2 text-[12px] text-[#a9bb95]"><span class="size-1.5 animate-pulse rounded-full bg-[#a9bb95]"></span> Собираем…</p>

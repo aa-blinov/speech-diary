@@ -41,3 +41,7 @@ Thumbs.db
 
 # Design working files
 .impeccable/
+
+# Built APK and intermediate objects
+android/dnevnik.apk
+.build/

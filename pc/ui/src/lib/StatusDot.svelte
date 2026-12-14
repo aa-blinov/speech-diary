@@ -12,6 +12,24 @@
 	const live = $derived(beatLive || (st?.phone.lastAge != null && st.phone.lastAge < 420));
 	const warn = $derived(!live && ((beat != null && beat < 900) || (st?.phone.lastAge != null && st.phone.lastAge < 1800)));
 	const label = $derived(err ? 'нет связи' : live ? 'пишет' : warn ? 'молчит' : 'не на связи');
+
+	// The server reports the chunk age every few seconds; tick locally so the
+	// counter moves once per second instead of jumping.
+	let nowMs = $state(Date.now());
+	$effect(() => {
+		const id = setInterval(() => (nowMs = Date.now()), 1000);
+		return () => clearInterval(id);
+	});
+	let baseAge = $state<number | null>(null);
+	let baseAt = $state(0);
+	$effect(() => {
+		const age = st?.phone.chunkAge;
+		if (age != null) {
+			baseAge = age;
+			baseAt = Date.now();
+		}
+	});
+	const ageNow = $derived(baseAge == null ? null : baseAge + (nowMs - baseAt) / 1000);
 </script>
 
 <Popover bind:open align="right" panelClass="w-[min(340px,calc(100vw-2rem))]">
@@ -24,9 +42,9 @@
 	{#snippet children()}
 		<div class="flex items-baseline justify-between text-[12px]">
 			<span class="text-[#f2ecdd]">{label}
-				{#if live && st?.phone.chunkAge != null}
+				{#if live && ageNow != null}
 					{@const len = st.phone.chunkLen || 60}
-					<span class="tabular-nums text-[#bcb6a6]">· {st.phone.chunkAge < len ? `${clock(st.phone.chunkAge)} / ${clock(len)}` : 'кусок закрывается'}</span>
+					<span class="tabular-nums text-[#bcb6a6]">· {ageNow < len + 2 ? `${clock(ageNow)} / ${clock(len)}` : 'новый кусок'}</span>
 				{:else if !live}
 					<span class="tabular-nums text-[#bcb6a6]">· {ago(beat ?? st?.phone.lastAge ?? null)}</span>
 				{/if}

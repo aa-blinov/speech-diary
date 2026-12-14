@@ -1,12 +1,20 @@
 """Day insights through the OpenCode Go gateway, on free models with retries.
 
-Takes one day of transcript, extracts what matters (summary, topics, tasks,
-promises, decisions, ideas) and caches the result next to the data. Free models
-are small, so long days are split into chunks, extracted separately and reduced.
+Two ways to build:
+
+- **full**: the whole day is split into chunks, each extracted, then reduced.
+  Used for the first build of a day, after a long gap, or on demand.
+- **incremental**: the previous result is the base, and only the phrases that
+  arrived since it was built are sent. So a later summary does not lose the
+  morning: it updates the state instead of re-deriving it.
+
+Every successful build is stored as a version, so earlier summaries can be
+flipped through in the dashboard.
 
 Usage:
-    python insights.py 2026-12-14          # build (or reuse) the day
-    python insights.py 2026-12-14 --force  # ignore the cache
+    python insights.py 2026-12-14          # build (or update) the day
+    python insights.py 2026-12-14 --full   # ignore the base, rebuild from scratch
+    python insights.py --queue             # update every stale day in one batch
     python insights.py --probe             # check the key and every model
 """
 import argparse
@@ -25,10 +33,11 @@ import uuid
 import config
 import store
 
-OUT_DIR = config.ROOT / "insights"
 LOCK = config.ROOT / "insights.lock"
 CHUNK_CHARS = 9000
 MAX_CHUNKS = 6
+INCR_MAX_LINES = 800
+INCR_MAX_CHARS = 24000
 USER_AGENT = "opencode/2.5.1"
 
 SYSTEM = (
@@ -47,6 +56,17 @@ SYSTEM = (
     "В каждом списке не больше 5 пунктов, каждый — одна короткая фраза.\n"
     'Схема: {"summary": "...", "topics": ["..."], "tasks": ["..."], '
     '"promises": ["..."], "decisions": ["..."], "ideas": ["..."]}'
+)
+
+SYSTEM_INCR = (
+    "Ты ведёшь итоги дня по мере поступления речи. На вход приходит JSON: "
+    '"current" — текущие итоги дня, "new" — новые фразы с метками времени.\n'
+    "Обнови итоги, а не пересказывай заново: сохрани всё, что ещё актуально, "
+    "добавь новое, убери дубли и отменённое. Старые задачи, решения и идеи "
+    "не выбрасывай без причины.\n"
+    "Верни строго JSON той же схемы, без markdown, по-русски, коротко. "
+    "summary — 2-3 предложения обо всём дне, topics — 3-5 тем, "
+    "в каждом списке не больше 5 пунктов."
 )
 
 MERGE = (
@@ -80,12 +100,12 @@ def api_key():
         return ""
 
 
-def request(model, messages, key, session, timeout):
+def request(model, messages, key, session, timeout, max_tokens=None):
     body = json.dumps({
         "model": model,
         "messages": messages,
         "temperature": 0.2,
-        "max_tokens": config.LLM_MAX_TOKENS,
+        "max_tokens": max_tokens or config.LLM_MAX_TOKENS,
         "response_format": {"type": "json_object"},
     }).encode()
     req = urllib.request.Request(
@@ -114,14 +134,14 @@ def request(model, messages, key, session, timeout):
         raise LlmError(0, str(e))
 
 
-def ask(messages, key, session, models, log):
+def ask(messages, key, session, models, log, max_tokens=None):
     """Try every model, then everything again with backoff. Returns (text, model)."""
     last = None
     for attempt in range(2):
         for model in models:
             try:
                 t0 = time.time()
-                data = request(model, messages, key, session, config.LLM_TIMEOUT)
+                data = request(model, messages, key, session, config.LLM_TIMEOUT, max_tokens)
                 text = data["choices"][0]["message"]["content"] or ""
                 if not text.strip():
                     # free models can burn the whole budget on reasoning
@@ -147,7 +167,6 @@ def ask(messages, key, session, models, log):
 
 
 def parse_json(text):
-    """Models wrap JSON in prose or fences; take the outermost object."""
     start = text.find("{")
     end = text.rfind("}")
     if start == -1 or end <= start:
@@ -162,10 +181,10 @@ def clean_item(s, limit=200):
     return s[:limit]
 
 
-def day_text(date):
+def day_lines(date):
     path = config.TRANS / (date + ".jsonl")
     if not path.exists():
-        return ""
+        return []
     lines = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -180,7 +199,7 @@ def day_text(date):
                 continue
             hhmm = (r.get("start") or "")[11:16]
             lines.append(f"{hhmm} {text}")
-    return "\n".join(lines)
+    return lines
 
 
 def split_chunks(text, size=CHUNK_CHARS, cap=MAX_CHUNKS):
@@ -225,7 +244,7 @@ def reduce_parts(parts, key, session, models, log):
             **{f: [clean_item(x, 160) for x in (p.get(f) or [])[:6]] for f in FIELDS},
         })
     packed = json.dumps(trimmed, ensure_ascii=False)
-    if len(packed) <= 24000:
+    if len(packed) <= INCR_MAX_CHARS:
         try:
             text, _ = ask(
                 [{"role": "system", "content": MERGE},
@@ -269,10 +288,10 @@ def digest_of(text):
 
 def needs(date, force=False):
     """Digest when the day is worth rebuilding, None when it can wait."""
-    text = day_text(date)
-    if len(text) < 400:
+    lines = day_lines(date)
+    if len("\n".join(lines)) < 400:
         return None
-    digest = digest_of(text)
+    digest = digest_of("\n".join(lines))
     cache = store.get_insight(date) or {}
     if not force:
         if cache.get("hash") == digest and cache.get("status") == "ok":
@@ -284,17 +303,35 @@ def needs(date, force=False):
     return digest
 
 
-def build(date, force=False):
+def build(date, force=False, full=False):
     if not acquire_lock():
         return {"status": "busy", "date": date}
     try:
-        return _build(date, force)
+        return _build(date, force, full)
     finally:
         release_lock()
 
 
-def _build(date, force=False):
-    text = day_text(date)
+def _clean(data):
+    cleaned = {"summary": clean_item(data.get("summary", ""), 900)}
+    for field in FIELDS:
+        seen, items = set(), []
+        for item in data.get(field) or []:
+            s = clean_item(item)
+            low = s.lower()
+            if not s or low in seen:
+                continue
+            if len(s) < 10 or re.match(r"^(да|нет|ок|окей|угу|ага)[,!.]?\s", low):
+                continue
+            seen.add(low)
+            items.append(s)
+        cleaned[field] = items[:6]
+    return cleaned
+
+
+def _build(date, force=False, full=False):
+    lines = day_lines(date)
+    text = "\n".join(lines)
     if len(text) < 400:
         return {"status": "empty", "date": date}
 
@@ -305,69 +342,88 @@ def _build(date, force=False):
 
     key = api_key()
     if not key:
-        rec = {"date": date, "hash": digest, "status": "error", "model": None,
-               "at": time.time(), "data": None, "errors": [{"error": "no key"}]}
-        store.put_insight(date, digest, "error", None, None, rec["errors"])
-        return rec
+        store.put_insight(date, digest, "error", None, None, [{"error": "no key"}])
+        return {"status": "error", "date": date, "errors": [{"error": "no key"}]}
 
-    chunks = split_chunks(text)
-    build_id = store.start_build(date, len(chunks))
-    started = time.time()
-    store.put_insight(date, digest, "running", None, None, [])
+    covered_now = len(lines)
+    covered_prev = int(cached.get("covered") or 0) if cached.get("status") == "ok" else 0
+    can_incremental = (
+        not full
+        and cached.get("status") == "ok"
+        and bool(cached.get("data"))
+        and 0 < covered_prev < covered_now
+        and covered_now - covered_prev <= INCR_MAX_LINES
+    )
 
     session = "ses_" + uuid.uuid4().hex[:24]
     log = []
     model = None
+    kind = "full" if not can_incremental else "incremental"
+    chunks = [] if can_incremental else split_chunks(text)
+    build_id = store.start_build(date, len(chunks) if chunks else 1)
+    store.put_insight(date, digest, "running", None, None, [], covered=covered_prev, kind=kind)
+
     try:
-        parts = []
-        for i, chunk in enumerate(chunks):
-            part = None
-            for attempt in range(2):
-                try:
-                    answer, model = ask(
-                        [{"role": "system", "content": SYSTEM},
-                         {"role": "user", "content": chunk}],
-                        key, session, config.LLM_MODELS, log,
-                    )
-                    part = parse_json(answer)
-                    break
-                except Exception as e:
-                    log.append({"chunk": i, "attempt": attempt, "error": str(e)[:200]})
+        data = None
+        if can_incremental:
+            new_part = "\n".join(lines[covered_prev:])
+            payload = json.dumps({"current": cached.get("data"), "new": new_part}, ensure_ascii=False)
+            try:
+                answer, model = ask(
+                    [{"role": "system", "content": SYSTEM_INCR},
+                     {"role": "user", "content": payload}],
+                    key, session, config.LLM_MODELS, log,
+                )
+                data = parse_json(answer)
+            except Exception as e:
+                log.append({"incremental": "failed, falling back to full", "error": str(e)[:200]})
+                can_incremental = False
+                kind = "full"
+                data = None
+
+        if data is None:
+            chunks = chunks or split_chunks(text)
+            parts = []
+            for i, chunk in enumerate(chunks):
+                part = None
+                for attempt in range(2):
+                    try:
+                        answer, model = ask(
+                            [{"role": "system", "content": SYSTEM},
+                             {"role": "user", "content": chunk}],
+                            key, session, config.LLM_MODELS, log,
+                        )
+                        part = parse_json(answer)
+                        break
+                    except Exception as e:
+                        log.append({"chunk": i, "attempt": attempt, "error": str(e)[:200]})
+                        time.sleep(config.LLM_DELAY)
+                if part is None:
+                    raise LlmError(0, f"chunk {i} failed twice")
+                parts.append(part)
+                if i < len(chunks) - 1:
                     time.sleep(config.LLM_DELAY)
-            if part is None:
-                raise LlmError(0, f"chunk {i} failed twice")
-            parts.append(part)
-            # free models dislike bursts: breathe between chunks
-            if i < len(chunks) - 1:
-                time.sleep(config.LLM_DELAY)
-        data = reduce_parts(parts, key, session, config.LLM_MODELS, log)
-        cleaned = {"summary": clean_item(data.get("summary", ""), 900)}
-        for field in FIELDS:
-            seen, items = set(), []
-            for item in data.get(field) or []:
-                s = clean_item(item)
-                low = s.lower()
-                if not s or low in seen:
-                    continue
-                # drop filler and fragments the model still lets through
-                if len(s) < 10 or re.match(r"^(да|нет|ок|окей|угу|ага)[,!.]?\s", low):
-                    continue
-                seen.add(low)
-                items.append(s)
-            cleaned[field] = items[:6]
-        store.put_insight(date, digest, "ok", model, cleaned, log[-6:])
+            data = reduce_parts(parts, key, session, config.LLM_MODELS, log)
+
+        cleaned = _clean(data)
+        store.put_insight(date, digest, "ok", model, cleaned, log[-6:],
+                          covered=covered_now, kind=kind)
+        store.add_version(date, time.time(), model, digest, cleaned,
+                          covered=covered_now, kind=kind)
         store.finish_build(build_id, "ok", model)
         return {"status": "ok", "date": date, "model": model, "data": cleaned,
-                "at": time.time(), "errors": log[-6:]}
+                "at": time.time(), "errors": log[-6:], "covered": covered_now, "kind": kind}
     except LlmError as e:
         errors = [{"status": e.status, "body": e.body[:300]}]
-        store.put_insight(date, digest, "error", model, None, errors)
+        store.put_insight(date, digest, "error", model, None, errors,
+                          covered=covered_prev, kind=kind)
         store.finish_build(build_id, "error", model, f"{e.status}: {e.body[:200]}")
         return {"status": "error", "date": date, "model": model, "data": None,
                 "at": time.time(), "errors": errors}
     except Exception as e:
         errors = [{"error": str(e)[:300]}]
-        store.put_insight(date, digest, "error", model, None, errors)
+        store.put_insight(date, digest, "error", model, None, errors,
+                          covered=covered_prev, kind=kind)
         store.finish_build(build_id, "error", model, str(e)[:300])
         return {"status": "error", "date": date, "model": model, "data": None,
                 "at": time.time(), "errors": errors}
@@ -399,12 +455,12 @@ def queue():
         days = sorted(p.stem for p in config.TRANS.glob("*.jsonl"))[-config.LLM_DAYS:]
         results = []
         for i, day in enumerate(days):
-            digest = needs(day)
-            if digest is None:
+            if needs(day) is None:
                 results.append({"date": day, "status": "skip"})
                 continue
             result = _build(day)
-            results.append({"date": day, "status": result.get("status")})
+            results.append({"date": day, "status": result.get("status"),
+                            "kind": result.get("kind")})
             if i < len(days) - 1:
                 time.sleep(config.LLM_DELAY * 3)
         print(json.dumps(results, ensure_ascii=False))
@@ -417,6 +473,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("date", nargs="?")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--full", action="store_true", help="ignore the base, rebuild from the whole day")
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--queue", action="store_true", help="rebuild every stale day in one batch")
     args = ap.parse_args()
@@ -427,14 +484,15 @@ def main():
     migrated = store.migrate_json()
     if migrated:
         print(f"migrated {migrated} insight files into diary.db")
+    store.seed_versions()
 
     if args.queue:
         sys.exit(queue())
 
     date = args.date or dt.date.today().isoformat()
-    result = build(date, args.force)
-    print(json.dumps({"status": result.get("status"), "model": result.get("model")},
-                     ensure_ascii=False))
+    result = build(date, args.force, args.full)
+    print(json.dumps({"status": result.get("status"), "model": result.get("model"),
+                      "kind": result.get("kind")}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
