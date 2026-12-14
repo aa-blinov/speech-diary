@@ -109,6 +109,7 @@ in a background process after each enrollment and exposes progress in the API
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/state?date=YYYY-MM-DD&tz=300` | day state: feed, hours, statuses, profanity counts |
+| GET | `/api/day?date=YYYY-MM-DD&offset=0&limit=200` | paged feed of a day |
 | POST | `/api/enroll` | `{file, a, b}` — add a fragment to the profile |
 | GET | `/api/insights?date=YYYY-MM-DD` | cached day insights or their status |
 | POST | `/api/insights` | `{date, force}` — start a background build |

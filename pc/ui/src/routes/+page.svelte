@@ -55,6 +55,10 @@
 	let q = $state('');
 	let hits = $state<{ date: string; t: string; text: string }[]>([]);
 	let searching = $state(false);
+	let histItems = $state<Item[]>([]);
+	let histTotal = $state(0);
+	let histOffset = $state(0);
+	const HIST_PAGE = 200;
 
 	const baseFeed = $derived((st?.feed ?? []).filter((x) => /[\p{L}\p{N}]/u.test(x.text)));
 	const nowItem = $derived(baseFeed[0] ?? null);
@@ -63,6 +67,9 @@
 		baseFeed
 			.filter((x) => x.t0 + x.text !== nowKey)
 			.filter((x) => !onlyMe || (x.sim !== null && x.sim >= thr))
+	);
+	const histFeed = $derived(
+		histItems.filter((x) => !onlyMe || (x.sim !== null && x.sim >= thr))
 	);
 	const maxHour = $derived(Math.max(...(st?.hours ?? [1]), 1));
 	const nowHour = new Date().getHours();
@@ -210,11 +217,31 @@
 		searchTimer = setTimeout(runSearch, 350);
 	}
 
+	async function loadHistory(reset = false) {
+		const offset = reset ? 0 : histOffset;
+		try {
+			const params = new URLSearchParams({
+				date,
+				tz: String(-new Date().getTimezoneOffset()),
+				offset: String(offset),
+				limit: String(HIST_PAGE)
+			});
+			const r = await fetch('/api/day?' + params);
+			const d = await r.json();
+			histItems = reset ? d.feed : [...histItems, ...d.feed];
+			histTotal = d.total;
+			histOffset = histItems.length;
+		} catch {
+			histItems = [];
+		}
+	}
+
 	async function changeDate() {
 		insData = null;
 		builds = [];
 		await load();
 		await loadInsights();
+		if (tab === 'history') await loadHistory(true);
 	}
 
 	function go(next: Tab) {
@@ -225,12 +252,16 @@
 			return;
 		}
 		history.replaceState(null, '', '#' + next);
+		if (next === 'history') loadHistory(true);
 	}
 
 	onMount(() => {
 		const fromHash = location.hash.replace('#', '');
 		if (fromHash === 'history' || fromHash === 'insights') tab = fromHash;
-		load().then(loadInsights);
+		load().then(async () => {
+			await loadInsights();
+			if (tab === 'history') await loadHistory(true);
+		});
 		const id = setInterval(load, 2000);
 		const ins = setInterval(() => {
 			if (tab === 'insights') loadInsights();
@@ -463,6 +494,12 @@
 							{#each feed as x (x.t0 + x.text)}{@render row(x)}{/each}
 						</ul>
 					</div>
+					<button
+						onclick={() => go('history')}
+						class="mt-3 w-full rounded-md border border-[#26313a] py-2 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd]"
+					>
+						вся история дня — {st?.segments ?? 0} {plural(st?.segments ?? 0, 'фраза', 'фразы', 'фраз')}
+					</button>
 				{/if}
 			</section>
 
@@ -480,7 +517,9 @@
 					/>
 					{#if searching}<span class="text-[11px] text-[#a49e8e]">ищу…</span>{/if}
 					{#if q.trim().length >= 2}
-						<span class="text-[11px] text-[#a49e8e]">{hits.length} совпадений</span>
+						<span class="text-[11px] text-[#a49e8e]">
+							{hits.length} {plural(hits.length, 'совпадение', 'совпадения', 'совпадений')}{hits.length >= 50 ? ' (первые 50)' : ''}
+						</span>
 					{/if}
 				</div>
 
@@ -501,16 +540,24 @@
 					<div class="mt-2">
 						<div class="mb-2 flex items-baseline justify-between text-[11px] text-[#bcb6a6]">
 							<span>{date}</span>
-							<span>{st?.segments ?? 0} {plural(st?.segments ?? 0, 'фраза', 'фразы', 'фраз')}</span>
+							<span>показано {histFeed.length} из {histTotal}</span>
 						</div>
-						{#if feed.length === 0}
+						{#if histFeed.length === 0}
 							<p class="py-10 text-center text-[13px] text-[#bcb6a6]">за этот день записей нет</p>
 						{:else}
 							<div class="lg:max-h-[calc(100dvh-250px)] lg:overflow-y-auto lg:pr-2">
 								<ul class="divide-y divide-[#1e272f]">
-									{#each feed as x (x.t0 + x.text)}{@render row(x)}{/each}
+									{#each histFeed as x (x.t0 + x.text)}{@render row(x)}{/each}
 								</ul>
 							</div>
+							{#if histOffset < histTotal}
+								<button
+									onclick={() => loadHistory(false)}
+									class="mt-3 w-full rounded-md border border-[#26313a] py-2 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd]"
+								>
+									показать ещё {Math.min(HIST_PAGE, histTotal - histOffset)}
+								</button>
+							{/if}
 						{/if}
 					</div>
 				{/if}

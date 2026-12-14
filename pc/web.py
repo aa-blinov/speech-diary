@@ -253,6 +253,35 @@ def start_rerate():
         pass
 
 
+def feed_row(s):
+    # offsets come from the unshifted timestamps: with a client in another
+    # timezone the "this is me" button would cut the wrong fragment
+    m = NAME_RE.match(s["file"])
+    off_a = off_b = None
+    if m:
+        fs = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+        off_a = (s.get("raw0", s["t0"]) - fs).total_seconds()
+        off_b = (s.get("raw1", s["t1"]) - fs).total_seconds()
+    return {"t": s["t0"].strftime("%H:%M:%S"), "text": s["text"],
+            "sim": s["sim"], "file": s["file"],
+            "t0": s["t0"].isoformat(), "t1": s["t1"].isoformat(),
+            "a": off_a, "b": off_b}
+
+
+def day_feed(date, tz=None, offset=0, limit=200):
+    """Newest-first page of a day, so history is not capped at the live feed."""
+    shift = (tz - phone_offset()) if tz is not None else 0
+    segs = load_segments(date)
+    if shift:
+        segs = [{"t0": s["t0"] + dt.timedelta(minutes=shift),
+                 "t1": s["t1"] + dt.timedelta(minutes=shift),
+                 "raw0": s["t0"], "raw1": s["t1"],
+                 "text": s["text"], "file": s["file"], "sim": s["sim"]} for s in segs]
+    page = segs[::-1][offset:offset + limit]
+    return {"date": date, "total": len(segs), "offset": offset, "limit": limit,
+            "feed": [feed_row(s) for s in page]}
+
+
 def build_state(date, tz=None):
     shift = (tz - phone_offset()) if tz is not None else 0
     segs = load_segments(date)
@@ -289,20 +318,7 @@ def build_state(date, tz=None):
         free_gb = None
 
     last = segs[-1] if segs else None
-    feed = []
-    for s in segs[-80:][::-1]:
-        # offsets come from the unshifted timestamps: with a client in another
-        # timezone the "this is me" button would cut the wrong fragment
-        m = NAME_RE.match(s["file"])
-        off_a = off_b = None
-        if m:
-            fs = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
-            off_a = (s.get("raw0", s["t0"]) - fs).total_seconds()
-            off_b = (s.get("raw1", s["t1"]) - fs).total_seconds()
-        feed.append({"t": s["t0"].strftime("%H:%M:%S"), "text": s["text"],
-                     "sim": s["sim"], "file": s["file"],
-                     "t0": s["t0"].isoformat(), "t1": s["t1"].isoformat(),
-                     "a": off_a, "b": off_b})
+    feed = [feed_row(s) for s in segs[-80:][::-1]]
     return {
         "date": date,
         "dates": dates_available(),
@@ -422,6 +438,23 @@ class Handler(BaseHTTPRequestHandler):
             date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
             data = store.get_insight(date) or {"status": "none", "date": date}
             self._json(data)
+            return
+        if self.path.startswith("/api/day"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
+            try:
+                tz = int(q.get("tz", [""])[0])
+            except ValueError:
+                tz = None
+            try:
+                offset = max(0, int(q.get("offset", ["0"])[0]))
+            except ValueError:
+                offset = 0
+            try:
+                limit = min(500, max(1, int(q.get("limit", ["200"])[0])))
+            except ValueError:
+                limit = 200
+            self._json(day_feed(date, tz, offset, limit))
             return
         if self.path.startswith("/api/search"):
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)

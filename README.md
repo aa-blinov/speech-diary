@@ -164,9 +164,11 @@ cp config.example.json config.local.json
 Three sections, one job each, addressable by hash:
 
 - **сейчас** — what is happening right now: recording state, the latest phrase,
-  today's feed, the voice filter. The date picker is hidden here on purpose.
-- **история** — any day, plus search across every transcript. A query scans the
-  JSONL files server-side and returns matches with date and time.
+  today's feed, the voice filter. The date picker is hidden here on purpose. The
+  live feed carries the last 80 phrases, then a button to the full day.
+- **история** — any day, plus search across every transcript. A day is paged
+  200 at a time ("показано 200 из 1714", "показать ещё"), so nothing is cut off.
+  A query scans the JSONL files server-side and returns matches with date and time.
 - **итоги** — the day in a paragraph, then topics, tasks, promises, decisions and
   ideas; tasks are checkboxes that persist, and every build attempt is listed
   under "история сборок" with time, status, model and duration.
