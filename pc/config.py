@@ -61,6 +61,20 @@ ASR_MODEL = opt("asr_model", "gigaam-v4-e2e-rnnt")
 ASR_QUANT = opt("asr_quant", "int8")
 CHUNK_SECONDS = int(opt("chunk_seconds", 60))
 
+# OpenCode Go gateway, OpenAI-compatible. The key can also come from
+# OPENCODE_GO_KEY or from the OpenCode auth store.
+LLM_BASE = opt("llm_base", "https://opencode.ai/inference/go/openai/v1")
+LLM_KEY = opt("llm_key", "")
+LLM_MODELS = [m.strip() for m in str(opt(
+    "llm_models",
+    "subq-savant-1.4-free,muse-ember-1.1-free,muse-spark-1.3-contributor",
+)).split(",") if m.strip()]
+LLM_TIMEOUT = int(opt("llm_timeout", 120))
+LLM_MAX_TOKENS = int(opt("llm_max_tokens", 6000))
+LLM_DELAY = float(opt("llm_delay", 8))
+LLM_REFRESH_HOURS = float(opt("llm_refresh_hours", 6))
+LLM_DAYS = int(opt("llm_days", 3))
+
 
 def adb_args():
     """adb command line, with the serial when one is configured."""

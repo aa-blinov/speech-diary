@@ -110,6 +110,8 @@ in a background process after each enrollment and exposes progress in the API
 |---|---|---|
 | GET | `/api/state?date=YYYY-MM-DD&tz=300` | day state: feed, hours, statuses, profanity counts |
 | POST | `/api/enroll` | `{file, a, b}` — add a fragment to the profile |
+| GET | `/api/insights?date=YYYY-MM-DD` | cached day insights or their status |
+| POST | `/api/insights` | `{date, force}` — start a background build |
 | GET | `/audio/<file>.opus` | serve the original chunk |
 
 Static dashboard files are served from `pc/ui/build`.

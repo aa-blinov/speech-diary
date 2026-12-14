@@ -21,8 +21,24 @@
 			legend: { key: string; label: string; examples: string }[];
 		} | null;
 	};
+	type Insights = {
+		status: 'none' | 'running' | 'ok' | 'error' | 'empty';
+		date: string;
+		model?: string | null;
+		at?: number;
+		data?: {
+			summary: string;
+			topics: string[];
+			tasks: string[];
+			promises: string[];
+			decisions: string[];
+			ideas: string[];
+		} | null;
+		errors?: { status?: number; body?: string; error?: string }[];
+	};
 
 	let st = $state<State | null>(null);
+	let insData = $state<Insights | null>(null);
 	let date = $state('');
 	let onlyMe = $state(false);
 	let thr = $state(0.45);
@@ -100,10 +116,61 @@
 		}
 	}
 
+	async function loadInsights() {
+		try {
+			const r = await fetch('/api/insights?date=' + encodeURIComponent(date));
+			insData = await r.json();
+		} catch {
+			insData = null;
+		}
+	}
+
+	async function buildInsights(force = false) {
+		insData = { status: 'running', date };
+		try {
+			await fetch('/api/insights', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ date, force })
+			});
+		} catch {
+			insData = null;
+		}
+	}
+
+	function insError(d: Insights) {
+		const e = d.errors?.[0];
+		if (e?.status === 401) return 'ключ OpenCode Go не принят — вставь свежий в config.local.json';
+		if (e?.status === 403) return 'ключ OpenCode Go отклонён';
+		if (e?.status === 429) return 'free-модели заняты, попробуй позже';
+		return 'не получилось собрать итоги';
+	}
+
+	function insGroups() {
+		const d = insData?.data;
+		if (!d) return [];
+		return [
+			{ label: 'задачи', items: d.tasks ?? [] },
+			{ label: 'обещания', items: d.promises ?? [] },
+			{ label: 'решения', items: d.decisions ?? [] },
+			{ label: 'идеи', items: d.ideas ?? [] }
+		];
+	}
+
+	async function changeDate() {
+		insData = null;
+		await load();
+		await loadInsights();
+	}
+
 	onMount(() => {
-		load();
+		load().then(loadInsights);
 		const id = setInterval(load, 2000);
-		return () => clearInterval(id);
+		const ins = setInterval(loadInsights, 30000);
+		return () => {
+			clearInterval(id);
+			clearInterval(ins);
+		};
 	});
 </script>
 
@@ -115,7 +182,7 @@
 				<div class="ml-auto flex items-center gap-2">
 					<select
 						bind:value={date}
-						onchange={load}
+						onchange={changeDate}
 						class="h-8 rounded-md border border-[#26313a] bg-transparent px-2 text-[12px] text-[#f2ecdd] outline-none focus:border-[#e2674c]"
 					>
 						{#each st?.dates ?? [] as d}<option class="bg-[#0d1216]" value={d}>{d}</option>{/each}
@@ -195,6 +262,70 @@
 					</p>
 				</div>
 			{/if}
+
+<!-- day insights -->
+			<div class="border-b border-[#26313a] py-3 text-[12px]">
+				{#if !insData || insData.status === 'none'}
+					<span class="inline-flex items-baseline gap-3">
+						<button
+							onclick={buildInsights}
+							class="text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd]"
+						>
+							собрать итоги дня
+						</button>
+						<span class="text-[11px] text-[#6f7768]">обычно раз в 6 часов</span>
+					</span>
+				{:else if insData.status === 'running'}
+					<span class="inline-flex items-center gap-2 text-[#a9bb95]">
+						<span class="size-1.5 animate-pulse rounded-full bg-[#a9bb95]"></span>
+						собираю итоги…
+					</span>
+				{:else if insData.status === 'empty'}
+					<span class="text-[#a49e8e]">за день мало речи для итогов</span>
+				{:else if insData.status === 'error'}
+					<span class="text-[#e0a08a]">{insError(insData)}</span>
+					<button onclick={() => buildInsights(true)} class="ml-3 text-[#bcb6a6] underline-offset-2 hover:underline">
+						повторить
+					</button>
+				{:else if insData.data}
+					<div class="flex items-baseline gap-3">
+						<span class="text-[11px] text-[#a49e8e]">итоги</span>
+						<span class="text-[11px] text-[#6f7768]">{insData.model ?? ''}</span>
+						<button
+							onclick={() => buildInsights(true)}
+							class="ml-auto text-[11px] text-[#bcb6a6] transition hover:text-[#f2ecdd]"
+							aria-label="Пересобрать итоги"
+						>
+							обновить
+						</button>
+					</div>
+					<p class="mt-1.5 max-w-[70ch] text-[13px] leading-relaxed text-[#e7dfcf]">
+						{insData.data.summary}
+					</p>
+					{#if insData.data.topics?.length}
+						<p class="mt-2 text-[11px] text-[#a49e8e]">{insData.data.topics.join(' · ')}</p>
+					{/if}
+					<details class="mt-2">
+						<summary class="cursor-pointer select-none text-[11px] text-[#a49e8e] hover:text-[#bcb6a6]">
+							что выписал
+						</summary>
+						<div class="mt-2 grid gap-3 sm:grid-cols-2">
+							{#each insGroups() as g (g.label)}
+								{#if g.items.length}
+									<div>
+										<div class="text-[10px] uppercase tracking-[0.12em] text-[#6f7768]">{g.label}</div>
+										<ul class="mt-1 space-y-1">
+											{#each g.items as it (it)}
+												<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>
+											{/each}
+										</ul>
+									</div>
+								{/if}
+							{/each}
+						</div>
+					</details>
+				{/if}
+			</div>
 
 <!-- filters -->
 			<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#26313a] py-2.5">

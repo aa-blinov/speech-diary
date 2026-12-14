@@ -13,6 +13,8 @@ pc/watch.lock
 pc/rerate.lock
 pc/rerate.state.json
 pc/pipeline-watch.log
+pc/insights/
+pc/insights.log
 pc/voice_profile.npy
 pc/config.local.json
 

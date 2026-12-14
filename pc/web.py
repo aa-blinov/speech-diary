@@ -315,6 +315,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path == "/api/insights":
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n) or b"{}")
+            except Exception:
+                req = {}
+            date = req.get("date") or (dates_available() or [dt.date.today().isoformat()])[-1]
+            force = bool(req.get("force"))
+            path = config.ROOT / "insights" / (date + ".json")
+            try:
+                current = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                current = {}
+            if (not force and current.get("status") == "running"
+                    and time.time() - float(current.get("at", 0)) < 1800):
+                self._json({"status": "running"})
+                return
+            script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "insights.py")
+            args = [sys.executable, script, date] + (["--force"] if force else [])
+            try:
+                subprocess.Popen(args, cwd=os.path.dirname(script),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._json({"status": "running"})
+            except Exception as e:
+                self._json({"status": "error", "error": str(e)}, 500)
+            return
         if self.path != "/api/enroll":
             self.send_error(404)
             return
@@ -359,6 +385,16 @@ class Handler(BaseHTTPRequestHandler):
                 ds = dates_available()
                 date = ds[-1] if ds else dt.date.today().isoformat()
             self._json(build_state(date, tz))
+            return
+        if self.path.startswith("/api/insights"):
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            date = q.get("date", [""])[0] or (dates_available() or [dt.date.today().isoformat()])[-1]
+            path = config.ROOT / "insights" / (date + ".json")
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                data = {"status": "none", "date": date}
+            self._json(data)
             return
         if self.path.startswith("/audio/"):
             name = os.path.basename(self.path[len("/audio/"):])

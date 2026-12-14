@@ -147,6 +147,9 @@ cp config.example.json config.local.json
 | `syncthing_config` | Syncthing `config.xml`, for the "synced" indicator |
 | `phone_id` | the phone's Syncthing device ID, same indicator |
 | `asr_model` | `onnx-asr` model name, default `gigaam-v4-e2e-rnnt` |
+| `llm_key` | OpenCode Go API key for day insights (empty: insights off) |
+| `llm_models` | comma-separated model list, free ones by default |
+| `llm_base` | gateway URL, default `https://opencode.ai/inference/go/openai/v1` |
 
 ### Automation
 
@@ -155,6 +158,43 @@ cp config.example.json config.local.json
   without a console window.
 - **Linux/macOS:** cron for the pipeline, a systemd unit for `web.py` with
   `Restart=always`.
+
+## Day insights
+
+The dashboard can turn a day of speech into a short summary plus lists of
+topics, tasks, promises, decisions and ideas. It runs on the OpenCode Go
+gateway with free models and retries.
+
+Get a key at [opencode.ai/console](https://opencode.ai/console) and put it into
+`pc/config.local.json`:
+
+```json
+{ "llm_key": "sk-..." }
+```
+
+or into `OPENCODE_GO_KEY`. Check it before relying on it:
+
+```bash
+python insights.py --probe
+```
+
+The default model chain is `subq-savant-1.4-free`, `muse-ember-1.1-free`,
+`iceman-contributor-free`. Every model is tried in order, then the whole chain
+is retried with backoff; 429 waits, 5xx retries, 401/403 stops and tells the
+dashboard that the key is not accepted. `llm_models` overrides the chain.
+
+A day is split into ~9k-character chunks, each extracted separately and then
+reduced into one answer, because free models dislike long contexts. Chunks are
+processed in one batch with pauses between calls: free models are slow and
+quota-bound, so bursts only produce 429s. `run_insights.bat` runs the batch, and
+a scheduled task repeats it every six hours; a day is rebuilt at most once per
+`llm_refresh_hours` (6) unless the button forces it. Results are cached in
+`insights/YYYY-MM-DD.json` and keyed by a hash of the text, so a page refresh
+costs nothing; "обновить" forces a rebuild. The key never reaches the browser.
+
+Free models spend their budget on reasoning before answering, so `llm_max_tokens`
+defaults to 6000; an empty answer counts as a failure and the next model is
+tried. 401/403 stops the batch and the dashboard says the key is not accepted.
 
 ## Voice profile
 
@@ -201,6 +241,8 @@ pc/
   config.py          paths and identifiers
   pipeline.py        transcribe new chunks (--watch: as they arrive)
   rerate.py          recompute voice similarity after enrollment
+  insights.py        day summary and lists through OpenCode Go
+  run_insights.bat   batch run for the scheduler
   web.py             HTTP API and static dashboard
   speaker.py         CAM++ embeddings and the voice profile
   report.py          plain-text daily summary
