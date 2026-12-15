@@ -226,7 +226,8 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
       S.total = d.total;
       if (reset) { S.feed = d.feed; S.offset = d.feed.length; }
       else { S.feed = S.feed.concat(d.feed); S.offset += d.feed.length; }
-      if (d.feed.length && d.feed[0].t) S.lastSig = d.feed[0].t + '|' + d.feed[0].text;
+      // count + newest phrase: late-synced older chunks must also trigger a refresh
+      if (d.feed.length && d.feed[0].t) S.lastSig = S.total + '|' + d.feed[0].t + '|' + d.feed[0].text;
       renderFeed(); if (silent) hidePill();
     }).catch(function (e) { toast('Лента не загрузилась: ' + e.message); })
       .then(function () { S.feedLoading = false; });
@@ -654,7 +655,7 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
         if (wasLive) setDay(today); else renderDate();
       }
       if (st.date === S.date && S.tab === 'feed') {
-        var last = st.last ? st.last.t + '|' + st.last.text : '';
+        var last = st.segments + '|' + (st.last ? st.last.t + '|' + st.last.text : '');
         if (S.lastSig && last && last !== S.lastSig) {
           if (window.scrollY < 80 && S.offset <= 80) loadFeed(true, true); else showPill();
         }

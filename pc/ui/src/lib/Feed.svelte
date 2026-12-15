@@ -23,6 +23,7 @@
 	import { fmtDay } from './route';
 
 	const PAGE = 200;
+	const FETCH_MS = 10000;
 
 	let {
 		day,
@@ -80,7 +81,8 @@
 			.filter(({ x }) => showHidden || !x.hidden)
 	);
 	const newest = $derived(start === 0 && items.length ? items[0].t + '|' + items[0].text : null);
-	const pendingNew = $derived(!!liveSig && !!newest && liveSig !== newest && liveSig !== dismissedSig);
+	// set after the first successful load, so a normal page load never shows the pill
+	const pendingNew = $derived(status === 'ok' && !!liveSig && liveSig !== dismissedSig);
 	const earlier = $derived([...dates].reverse().find((d) => d < day) ?? null);
 	// audio chunks are rotated daily: only today's phrases can be played
 	const canPlay = $derived(!!today && day === today);
@@ -88,9 +90,15 @@
 	async function fetchPage(params: Record<string, string>) {
 		const p = new URLSearchParams({ date: day, tz: String(tzMin()), ...params });
 		if (showHidden) p.set('hidden', '1');
-		const r = await fetch('/api/day?' + p);
-		if (!r.ok) throw new Error(String(r.status));
-		return (await r.json()) as { total: number; offset: number; feed: Item[] };
+		const c = new AbortController();
+		const timer = setTimeout(() => c.abort(), FETCH_MS);
+		try {
+			const r = await fetch('/api/day?' + p, { signal: c.signal });
+			if (!r.ok) throw new Error(String(r.status));
+			return (await r.json()) as { total: number; offset: number; feed: Item[] };
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	function stopAudio() {
@@ -207,6 +215,7 @@
 			total = d.total;
 			status = 'ok';
 			moreErr = false;
+			dismissedSig = liveSig;
 		} catch {
 			status = 'error';
 		} finally {
@@ -216,10 +225,9 @@
 
 	/** New phrases while the reader sits at the top: prepend, do not reload. */
 	async function prependNew() {
-		if (working || status !== 'ok' || start > 0 || !rootEl || rootEl.offsetParent === null) {
-			dismissedSig = liveSig;
-			return;
-		}
+		// browsing older rows or another tab must not silently swallow the pill:
+		// keep it until the reader is back at the top of the live feed
+		if (working || status !== 'ok' || start > 0 || !rootEl || rootEl.offsetParent === null) return;
 		working = true;
 		try {
 			const d = await fetchPage({ offset: '0', limit: String(PAGE) });
@@ -241,7 +249,10 @@
 			dismissedSig = liveSig;
 			moreErr = false;
 		} catch {
-			/* keep what is shown; the pill stays for another try */
+			/* keep what is shown; retry instead of waiting for another phrase */
+			setTimeout(() => {
+				if (pendingNew && start === 0) untrack(prependNew);
+			}, 5000);
 		} finally {
 			working = false;
 		}
@@ -359,7 +370,8 @@
 
 	// new phrases arrive while the reader sits at the top: prepend them silently
 	$effect(() => {
-		if (pendingNew && (document.scrollingElement?.scrollTop ?? 0) < 120) {
+		if (pendingNew && (document.scrollingElement?.scrollTop ?? 0) < 120
+				&& rootEl && rootEl.offsetParent !== null) {
 			untrack(prependNew);
 		}
 	});

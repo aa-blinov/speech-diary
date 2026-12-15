@@ -16,6 +16,20 @@
 	import { tzMin } from '../lib/format';
 
 	const PREFS = 'sd.prefs';
+	const FETCH_MS = 10000;
+
+	/** A stalled request must never kill the live polling loop. */
+	async function getJson(url: string, init?: RequestInit) {
+		const c = new AbortController();
+		const timer = setTimeout(() => c.abort(), FETCH_MS);
+		try {
+			const r = await fetch(url, { ...init, signal: c.signal });
+			if (!r.ok) throw new Error(String(r.status));
+			return await r.json();
+		} finally {
+			clearTimeout(timer);
+		}
+	}
 	function readPrefs(): { onlyMe: boolean; thr: number; mode: 'phrases' | 'insights' } {
 		try {
 			const p = JSON.parse(localStorage.getItem(PREFS) ?? '{}');
@@ -67,7 +81,9 @@
 
 	const viewDay = $derived(route.view === 'day' ? route.day : lastDay);
 	const stDay = $derived(st && st.date === viewDay ? st : null);
-	const liveSig = $derived(stDay?.last ? stDay.last.t + '|' + stDay.last.text : null);
+	// include the visible count: a late-synced chunk can add an older phrase
+	// without changing the newest one, which used to make the live feed stick
+	const liveSig = $derived(stDay ? `${stDay.segments}|${stDay.last?.t ?? ''}|${stDay.last?.text ?? ''}` : null);
 	const pastDay = $derived(route.view === 'day' && route.day < today);
 
 	function syncRoute() {
@@ -113,9 +129,7 @@
 	async function load() {
 		try {
 			const p = new URLSearchParams({ tz: String(tzMin()), date: viewDay, feed: '0' });
-			const r = await fetch('/api/state?' + p);
-			if (!r.ok) throw new Error(String(r.status));
-			const next: State = await r.json();
+			const next: State = await getJson('/api/state?' + p);
 			const prevToday = today;
 			// the diary day follows the phone clock: when the phone crosses
 			// midnight before the computer, new phrases land in the next date
@@ -352,8 +366,12 @@
 		let timer: ReturnType<typeof setTimeout>;
 		const poll = async () => {
 			nowHour = new Date().getHours();
-			await load();
-			timer = setTimeout(poll, document.hidden ? 30000 : 5000);
+			try {
+				await load();
+			} finally {
+				// even an aborted/hung poll must schedule the next one
+				timer = setTimeout(poll, document.hidden ? 30000 : 5000);
+			}
 		};
 		poll();
 		const onVis = () => {
