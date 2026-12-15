@@ -28,7 +28,7 @@
 						</li>
 					{/each}
 				</ul>
-				<div class="mt-3 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">что считается</div>
+				<div class="mt-3 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">что сюда попадает</div>
 				<ul class="mt-1.5 space-y-1.5 text-[11px] text-[#a49e8e]">
 					{#each st.profanity?.legend ?? [] as c (c.key)}
 						<li class="leading-snug"><span class="text-[#bcb6a6]">{c.label}</span> — {c.examples}</li>

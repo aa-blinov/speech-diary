@@ -70,15 +70,15 @@ The side column also counts profanity for the day and groups it by class:
 
 | Class | What lands there |
 | --- | --- |
-| анатомия | хуй, хуйня, нахуй, похуй, пизда, пиздец, распиздяй |
-| ебать | ебать, ебал, заебал, ёбнутый, долбоёб |
-| бля | бля, блядь, блять |
-| оскорбления | сука, сучка, мудак, гандон, ублюдок |
-| физиология | говно, срать, жопа |
+| грубая анатомия | vulgar names for body parts |
+| грубая лексика | vulgar verbs and derivatives |
+| междометия | emotional interjections |
+| оскорбления | abusive names and insults |
+| физиология | coarse names for natural processes |
 
-On the page the same legend is behind "что считается" under the counter, and
-each row carries it as a tooltip. Matching is word-level with letter guards, so
-"хлеб", "сразу" and "сукно" are not miscounted, and
+On the page the same legend is behind "что сюда попадает" under the counter,
+and each row carries it as a tooltip. Matching is word-level with letter
+guards, so innocent words containing the same letters are not miscounted, and
 `pc/tests/test_profanity.py` pins those cases.
 
 ## How it works
