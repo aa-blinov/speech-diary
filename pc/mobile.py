@@ -671,7 +671,11 @@ mark{background:rgba(226,103,76,.3);color:#f8f2e6;border-radius:2px}
   $('dayLabel').onclick = function () { if (S.today) setDay(S.today); };
   $('todayBtn').onclick = function () { if (S.today) setDay(S.today); };
   $('status').onclick = function () { poll(); };
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+  function wake() { if (!document.hidden) poll(); }
+  window.addEventListener('focus', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('pageshow', wake);
+  document.addEventListener('visibilitychange', wake);
   renderTabs(); renderDate(); poll();
 })();
 </script></body></html>"""

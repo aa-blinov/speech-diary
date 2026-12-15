@@ -374,26 +374,35 @@
 			}
 		};
 		poll();
-		const onVis = () => {
+		// A sleeping/background tab gets throttled by the browser. Refresh as
+		// soon as it wakes, comes back from bfcache, regains focus or the
+		// network returns; hidden tabs still poll, just more slowly.
+		const onWake = () => {
 			if (!document.hidden) load();
 		};
 		const onDataChanged = () => load();
 		window.addEventListener('hashchange', syncRoute);
 		window.addEventListener('keydown', onKey);
 		window.addEventListener('diary-data-changed', onDataChanged);
-		document.addEventListener('visibilitychange', onVis);
+		window.addEventListener('focus', onWake);
+		window.addEventListener('online', onWake);
+		window.addEventListener('pageshow', onWake);
+		document.addEventListener('visibilitychange', onWake);
 		return () => {
 			clearTimeout(timer);
 			clearTimeout(searchTimer);
 			window.removeEventListener('hashchange', syncRoute);
 			window.removeEventListener('keydown', onKey);
 			window.removeEventListener('diary-data-changed', onDataChanged);
-			document.removeEventListener('visibilitychange', onVis);
+			window.removeEventListener('focus', onWake);
+			window.removeEventListener('online', onWake);
+			window.removeEventListener('pageshow', onWake);
+			document.removeEventListener('visibilitychange', onWake);
 		};
 	});
 </script>
 
-<div class="min-h-dvh bg-[#070a0e] text-[#f2ecdd] antialiased">
+<div class="min-h-dvh bg-[#070a0e] text-[#f2ecdd] antialiased lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
 	<nav
 		aria-label="Быстрый переход"
 		class="sr-only focus-within:not-sr-only focus-within:fixed focus-within:left-2 focus-within:top-2 focus-within:z-50 focus-within:flex focus-within:gap-2 focus-within:rounded focus-within:border focus-within:border-[#26313a] focus-within:bg-[#0b0f13] focus-within:p-1.5"
@@ -433,9 +442,9 @@
 		</div>
 	{/if}
 
-	<div class="mx-auto max-w-6xl px-4 sm:px-6">
+	<div class="mx-auto max-w-6xl px-4 sm:px-6 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
 		{#if route.view === 'search'}
-			<div class="py-4">
+			<div class="py-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
 				<div class="mb-3 flex flex-wrap items-center gap-2">
 					<div class="flex flex-wrap items-center gap-1 text-[11px] text-[#a49e8e]" role="group" aria-label="За какой период искать">
 						{#each [[0, 'всё время'], [1, 'сегодня'], [7, '7 дней'], [30, '30 дней']] as [d, label] (d)}
@@ -546,8 +555,8 @@
 				{/each}
 			</div>
 
-			<main class="grid gap-8 pb-10 pt-1 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10 lg:pt-3">
-				<div id="feed-col" tabindex="-1" class="min-w-0 outline-none {mode === 'insights' ? 'max-lg:hidden' : ''}">
+			<main class="grid gap-8 pb-10 pt-1 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-10 lg:overflow-hidden lg:pt-3 lg:pb-3">
+				<div id="feed-col" tabindex="-1" class="min-w-0 outline-none lg:h-full lg:min-h-0 {mode === 'insights' ? 'max-lg:hidden' : ''}">
 					{#if route.q}
 						<div class="sticky top-11 z-20 -mx-4 flex items-center gap-3 border-b border-[#26313a] bg-[#070a0e]/95 px-4 py-1.5 text-[12px] text-[#bcb6a6] backdrop-blur-sm sm:top-14 sm:-mx-0 sm:px-0 sm:py-2">
 							<span class="min-w-0 truncate">Из поиска «{route.q}»</span>
@@ -572,7 +581,7 @@
 						/>
 					{/key}
 				</div>
-				<aside id="insights-col" tabindex="-1" class="min-w-0 outline-none {mode === 'phrases' ? 'max-lg:hidden' : ''} lg:sticky lg:top-[72px] lg:max-h-[calc(100dvh-88px)] lg:self-start lg:overflow-y-auto lg:pr-1">
+				<aside id="insights-col" tabindex="-1" class="min-w-0 outline-none {mode === 'phrases' ? 'max-lg:hidden' : ''} lg:min-h-0 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
 					<InsightsPanel day={route.day} />
 				</aside>
 			</main>

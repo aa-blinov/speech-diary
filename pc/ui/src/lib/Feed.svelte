@@ -107,6 +107,12 @@
 		playingKey = null;
 	}
 
+	/** On desktop the feed column scrolls itself; on small screens the page does. */
+	function scroller(): Element {
+		if (rootEl && getComputedStyle(rootEl).overflowY === 'auto') return rootEl;
+		return document.scrollingElement ?? document.documentElement;
+	}
+
 	onDestroy(stopAudio);
 
 	/** Play just this phrase inside its chunk; Range requests on /audio make seeking work. */
@@ -235,16 +241,16 @@
 			const fresh = d.feed.filter((x) => !have.has(x.t0 + '|' + x.text));
 			total = d.total;
 			if (fresh.length) {
-				const el = document.scrollingElement;
-				const before = el ? el.scrollHeight : 0;
-				const atTop = (el?.scrollTop ?? 0) < 8;
+				const el = scroller();
+				const before = el.scrollHeight;
+				const atTop = el.scrollTop < 8;
 				items = [...fresh, ...items];
 				start = 0;
 				// the highlight is an index: rows pushed down must keep their mark
 				if (focusKey != null) focusKey += fresh.length;
 				await tick();
 				// keep the reader on the same phrase, unless they are at the very top
-				if (el && !atTop) el.scrollTop += el.scrollHeight - before;
+				if (!atTop) el.scrollTop += el.scrollHeight - before;
 			}
 			dismissedSig = liveSig;
 			moreErr = false;
@@ -262,7 +268,7 @@
 		dismissedSig = liveSig;
 		focusKey = null;
 		await init();
-		document.scrollingElement?.scrollTo({ top: 0 });
+		scroller().scrollTo({ top: 0 });
 	}
 
 	/** Refetch what is loaded, in place (e.g. when similarity scores were recomputed). */
@@ -301,14 +307,14 @@
 		const n = Math.min(PAGE, start);
 		try {
 			const d = await fetchPage({ offset: String(start - n), limit: String(n) });
-			const el = document.scrollingElement;
-			const before = el ? el.scrollHeight : 0;
+			const el = scroller();
+			const before = el.scrollHeight;
 			items = [...d.feed, ...items];
 			// k = start + index stays the same for old rows when older pages
 			// are prepended: start drops by exactly the number of new rows
 			start = start - d.feed.length;
 			await tick();
-			if (el) el.scrollTop += el.scrollHeight - before;
+			el.scrollTop += el.scrollHeight - before;
 			moreErr = false;
 		} catch {
 			moreErr = true;
@@ -370,14 +376,13 @@
 
 	// new phrases arrive while the reader sits at the top: prepend them silently
 	$effect(() => {
-		if (pendingNew && (document.scrollingElement?.scrollTop ?? 0) < 120
-				&& rootEl && rootEl.offsetParent !== null) {
+		if (pendingNew && scroller().scrollTop < 120 && rootEl && rootEl.offsetParent !== null) {
 			untrack(prependNew);
 		}
 	});
 </script>
 
-<div bind:this={rootEl}>
+<div bind:this={rootEl} class="lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
 	<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#26313a] py-2.5">
 		<label class="flex cursor-pointer items-center gap-2 text-[12px] text-[#bcb6a6] max-sm:min-h-10">
 			<Switch.Root
