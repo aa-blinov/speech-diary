@@ -5,19 +5,48 @@ transcribes it locally, and a web page shows what you said today — with
 timestamps, a feed you can scan in seconds, and a "this is my voice" mark that
 separates you from the TV in the background.
 
-Nothing leaves your devices: audio, transcripts and the voice profile stay
-local.
+Nothing leaves your devices by default: audio, transcripts and the voice
+profile stay local. Optional outs: the LLM gateway (only your phrases, see
+[Day insights](#day-insights)) and a text-only S3/B2 backup
+(`s3backup.py`, off for audio by default).
 
+```mermaid
+flowchart LR
+    subgraph Phone["📱 Phone — Android / Termux"]
+        REC["termux-microphone-record<br/>1-min opus chunks"]
+        TMP["/sdcard/rec_tmp<br/>chunk being recorded"]
+        REC_DIR["/sdcard/rec/<br/>finished chunks + status.json heartbeat"]
+        APK["Android app / /app client<br/>(old WebView)"]
+        REC --> TMP --> REC_DIR
+    end
+
+    subgraph PC["🖥 Computer — Windows / Linux / macOS"]
+        SYN["Syncthing<br/>receive-only folder"]
+        PIPE["pipeline.py --watch<br/>ffmpeg → (optional denoise) → GigaAM v4 + Silero VAD<br/>CAM++ voice embeddings"]
+        TRANS[("transcripts/<br/>YYYY-MM-DD.jsonl")]
+        DB[("diary.db<br/>insights · marks · tasks · settings<br/>voice vectors · FTS5 index")]
+        WEB["web.py :8090<br/>Svelte dashboard + /app<br/>today-only audio playback"]
+        INS["insights.py + LLM gateway<br/>your voice only · 7/30-day review"]
+        BAK["backup.py + s3backup.py<br/>daily zip + hourly text snapshot"]
+        REC_DIR -->|Syncthing| SYN --> PIPE --> TRANS
+        REC_DIR -.->|heartbeat| WEB
+        PIPE --> DB
+        TRANS --> WEB
+        DB --> WEB
+        WEB --> INS
+        INS --> DB
+        DB --> BAK
+        TRANS --> BAK
+    end
+
+    LLM["☁ OpenCode Go gateway<br/>(optional, my-voice phrases only)"]
+    S3[("☁ S3 / Backblaze B2 bucket<br/>diary/backups/*.zip<br/>diary/text/*.txt — no audio")]
+    INS -.->|my voice only| LLM
+    BAK --> S3
+    APK --> WEB
 ```
- phone (Android, Termux)                        computer (Windows/Linux/macOS)
-┌──────────────────────────┐                 ┌──────────────────────────────────┐
-│ termux-microphone-record │  5-min chunks   │ pipeline.py                      │
-│        ↓                 │  ──Syncthing──▶ │  ffmpeg → GigaAM v4 + Silero VAD │
-│ /sdcard/rec_tmp → rec    │                 │  → transcripts/YYYY-MM-DD.jsonl  │
-│        ↓                 │                 │        ↓                         │
-│ status.json (heartbeat)  │  ──Syncthing──▶ │ web.py  +  Svelte dashboard :8090│
-└──────────────────────────┘                 └──────────────────────────────────┘
-```
+
+Details: [docs/architecture.md](docs/architecture.md).
 
 ## Why
 
@@ -64,9 +93,10 @@ each row carries it as a tooltip. Matching is word-level with letter guards, so
    through `onnx-asr`. Output is `transcripts/YYYY-MM-DD.jsonl` with absolute
    timestamps and the cosine similarity to your voice profile.
 4. **Dashboard.** `pc/web.py` serves the built Svelte frontend and a JSON API on
-   port 8090. The page refreshes every 2 seconds and shows whether recording is
-   happening *right now* (a heartbeat from the phone), not "the last file was
-   a minute ago".
+   port 8090. The page polls every 5 seconds (30 seconds while the tab is
+   hidden), refreshes at once when the tab wakes up, becomes visible again, or
+   the network returns, and shows whether recording is happening *right now*
+   (a heartbeat from the phone), not "the last file was a minute ago".
 
 ## Requirements
 
@@ -76,8 +106,8 @@ each row carries it as a tooltip. Matching is word-level with letter guards, so
 reboots, Syncthing (installed inside Termux). No root, no unlocked bootloader —
 this works on a stock Android phone.
 
-**Computer:** Python 3.10+, ffmpeg on `PATH`, ~1 GB for models, Windows, Linux
-or macOS.
+**Computer:** Python 3.10+, ffmpeg on `PATH`, Node.js (to build the dashboard),
+~1 GB for models, Windows, Linux or macOS.
 
 ## Phone setup
 
@@ -230,11 +260,13 @@ The phone app takes the token in its start address (`/app?token=<token>`).
 
 ### Automation
 
-- **Windows:** register `run_pipeline.bat` in Task Scheduler every 10 minutes
-  and `run_web.bat` at logon. `windows/start-dashboard.vbs` starts the dashboard
-  without a console window.
-- **Linux/macOS:** cron for the pipeline, a systemd unit for `web.py` with
-  `Restart=always`.
+- **Windows:** the Startup folder launches `dashboard.vbs`, `watcher.vbs` and
+  `syncthing.vbs` at logon; the scheduled tasks `ASR Pipeline` (10 min),
+  `ASR Insights` (6 h) and `ASR S3 Backup` (1 h) run in the interactive
+  session. `windows/start-dashboard.vbs` / `start-watcher.vbs` start without a
+  console window. Launchers are single-instance (`web.lock` / `watch.lock`).
+- **Linux/macOS:** cron for the pipeline, systemd units for `web.py` and
+  `pipeline.py --watch` with `Restart=always`.
 
 ## Dashboard
 
@@ -250,9 +282,11 @@ One page per day, addressed as `#/YYYY-MM-DD`:
   clicking the other one switches it. In today's day the time plays just that
   phrase from the chunk (Range requests make seeking instant); for past days
   the time is plain text without a play button, and `/audio/<file>` returns
-  404 for any chunk not recorded today. The menu on the row edits the text or
-  hides the phrase from the feed, counts, search and insights (the "скрытые"
-  toggle shows hidden rows and lets you bring them back);
+  404 for any chunk not recorded today. On desktop the feed and the insights
+  panel are two independently scrolling columns — the page itself does not
+  scroll. The menu on the row edits the text or hides the phrase from the feed,
+  counts, search and insights (the "скрытые" toggle shows hidden rows and lets
+  you bring them back);
 - insights panel (right on desktop, an "Итоги" tab on the phone):
   summary, topics as separate lines, tasks with checkboxes, promises,
   decisions, ideas, "необычное", the quote of the day, mood, extra groups
@@ -284,7 +318,11 @@ The dashboard can turn a day of speech into a short summary plus lists of
 topics, tasks, promises, decisions and ideas. It also pulls out people, places,
 money, health, open questions, one striking quote, the day's mood with an
 energy score, and "необычное" — odd, funny or surprising things that were said.
-It runs on the OpenCode Go gateway with free models and retries.
+It runs on the OpenCode Go gateway with free models and retries. Only your
+voice reaches the model: phrases marked "не я" are always excluded, phrases
+marked "это я" are always kept, unmarked phrases need
+`sim >= llm_voice_threshold` (default 0.45); rows without a score and days
+without a voice profile are not filtered.
 
 Get a key at [opencode.ai/console](https://opencode.ai/console) and put it into
 `pc/config.local.json`:
@@ -371,9 +409,12 @@ reconstructed from it. Reset clears the profile and all marks.
 
 ## Privacy
 
-- Audio and text never leave your devices, except the day's transcript text
-  sent to the configured LLM gateway when you build insights. The network is
-  used by Syncthing between phone and computer, plus one-time model downloads.
+- Audio never leaves your devices by default, and transcripts stay local
+  except for two opt-ins: the diarist's phrases sent to the configured LLM
+  gateway when you build insights (voice-filtered, see above), and the
+  text-only S3/B2 backup (snapshot zip + text export; audio upload is off
+  unless `s3_audio: true`). The network is used by Syncthing between phone and
+  computer, plus one-time model downloads.
 - Set `access_token` so every page and API call needs the secret, sent once as
   `?token=` or as a Bearer header. State-changing POSTs require JSON, a
   same-origin `Origin` header and a local/LAN `Host` name. Responses carry
@@ -404,7 +445,8 @@ reconstructed from it. Reset clears the profile and all marks.
 - **Chunk seams.** Recording goes in one-minute chunks with about a second of
   silence between them. A word spoken exactly across the seam may be split.
 - **Latency.** About 80 seconds from speech to the feed: one chunk plus a few
-  seconds of transcription.
+  seconds of transcription. If the PC was off, Syncthing catches up first and
+  the backlog transcribes in parallel (up to 3 workers).
 - **No root required** — and none of the tricks here depend on it.
 
 ## Layout

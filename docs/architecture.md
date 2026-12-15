@@ -2,6 +2,42 @@
 
 ## Data flow
 
+```mermaid
+flowchart LR
+    subgraph Phone["📱 Phone — Android / Termux"]
+        REC["termux-microphone-record<br/>1-min opus chunks"]
+        TMP["/sdcard/rec_tmp<br/>chunk being recorded"]
+        REC_DIR["/sdcard/rec/<br/>finished chunks + status.json heartbeat"]
+        APK["Android app / /app client<br/>(old WebView)"]
+        REC --> TMP --> REC_DIR
+    end
+
+    subgraph PC["🖥 Computer"]
+        SYN["Syncthing<br/>receive-only folder"]
+        PIPE["pipeline.py --watch<br/>ffmpeg → (optional denoise) → GigaAM v4 + Silero VAD<br/>CAM++ voice embeddings"]
+        TRANS[("transcripts/<br/>YYYY-MM-DD.jsonl")]
+        DB[("diary.db<br/>insights · marks · tasks · settings<br/>voice vectors · FTS5 index")]
+        WEB["web.py :8090<br/>Svelte dashboard + /app<br/>today-only audio playback"]
+        INS["insights.py + LLM gateway<br/>your voice only · 7/30-day review"]
+        BAK["backup.py + s3backup.py<br/>daily zip + hourly text snapshot"]
+        REC_DIR -->|Syncthing| SYN --> PIPE --> TRANS
+        REC_DIR -.->|heartbeat| WEB
+        PIPE --> DB
+        TRANS --> WEB
+        DB --> WEB
+        WEB --> INS
+        INS --> DB
+        DB --> BAK
+        TRANS --> BAK
+    end
+
+    LLM["☁ OpenCode Go gateway<br/>(optional, my-voice phrases only)"]
+    S3[("☁ S3 / Backblaze B2 bucket<br/>diary/backups/*.zip<br/>diary/text/*.txt — no audio")]
+    INS -.->|my voice only| LLM
+    BAK --> S3
+    APK --> WEB
+```
+
 ```
 /sdcard/rec_tmp/<TS>.opus     being recorded
         │ closed

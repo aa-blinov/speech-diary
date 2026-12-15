@@ -75,7 +75,10 @@ The "threshold" slider and the "только мой голос" switch:
 - 0.55-0.65 - the usual setting in a quiet room;
 - 0.7+ - only confident matches.
 
-The threshold affects display only, never transcription.
+The dashboard threshold affects display only, never transcription. The LLM
+filter is separate: `llm_voice_threshold` (default 0.45) in `config.local.json`
+controls which phrases are sent to the model (see
+[architecture](architecture.md#search-index-and-caches)).
 
 ## If the profile went bad
 
