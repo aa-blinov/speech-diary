@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { CalendarDays, Check, LoaderCircle } from 'lucide-svelte';
+	import { CalendarDays, Check, ChevronRight, LoaderCircle } from 'lucide-svelte';
 	import type { Build, Insights } from './types';
 	import { hhmmss } from './format';
 
@@ -42,6 +42,7 @@
 	let viewId = $state<number | null>(null);
 	let tasksDone = $state<Record<string, boolean>>({});
 	let loaded = $state(false);
+	let loadErr = $state(false);
 	let gen = 0;
 	let reviewDays = $state(0);
 	let review = $state<any>(null);
@@ -64,8 +65,10 @@
 			tasksDone = t.tasks ?? {};
 			versions = v.versions ?? [];
 			if (viewId != null && !versions.some((x) => x.id === viewId)) viewId = null;
+			loadErr = false;
 		} catch {
-			if (my === gen) ins = null;
+			// keep what is already shown; with nothing shown, say so instead of "итогов нет"
+			if (my === gen) loadErr = true;
 		} finally {
 			if (my === gen) loaded = true;
 		}
@@ -123,6 +126,7 @@
 		viewId = null;
 		tasksDone = {};
 		loaded = false;
+		loadErr = false;
 		reviewDays = 0;
 		review = null;
 		reviewErr = '';
@@ -234,101 +238,74 @@
 	}
 </script>
 
-<section aria-label="Итоги дня" class="min-w-0">
-	<div class="flex items-center gap-3 border-b border-[#26313a] pb-2">
-		<h2 class="text-[14px] text-[#f2ecdd]">Итоги дня</h2>
+{#snippet heading(label: string)}
+	<h3 class="text-[13px] font-semibold text-muted first-letter:uppercase">{label}</h3>
+{/snippet}
+
+<section aria-label="Итоги дня" class="min-w-0 lg:flex lg:h-full lg:min-h-0 lg:flex-col">
+	<div class="flex min-h-12 items-center gap-1.5 border-b border-line py-1.5 lg:shrink-0 lg:px-5">
+		<h2 class="font-serif text-[17px] font-medium text-paper max-lg:sr-only">Итоги дня</h2>
 		{#if reviewDays}
-			<button onclick={closeReview} class="ml-auto min-h-9 rounded px-1 text-[11px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10">
-				← к дню
-			</button>
+			<button onclick={closeReview} class="btn btn-sm btn-ghost max-lg:-ml-2 lg:ml-auto">← к дню</button>
 		{:else}
-			<button
-				onclick={() => loadReview(7)}
-				title="Сводка за 7 дней по собранным итогам"
-				class="ml-auto inline-flex min-h-9 items-center gap-1 rounded px-1 text-[11px] text-[#8a8576] transition hover:text-[#f2ecdd] max-sm:min-h-10"
-			>
-				<CalendarDays size={13} aria-hidden="true" /> обзор
+			<button onclick={() => loadReview(7)} title="Сводка за 7 дней по собранным итогам" class="btn btn-sm btn-ghost max-lg:-ml-2 lg:ml-auto">
+				<CalendarDays size={14} aria-hidden="true" /> обзор
 			</button>
 		{/if}
 		{#if !reviewDays && (data || running)}
-			<div class="flex items-center gap-2">
-				<button
-					onclick={() => build(true, true)}
-					disabled={running}
-					class="rounded border border-[#26313a] px-2 py-1 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-10"
-					title="Пересобрать день с начала, без опоры на прошлую версию"
-				>
+			<div class="flex items-center gap-1.5 max-lg:ml-auto">
+				<button onclick={() => build(true, true)} disabled={running} class="btn btn-sm btn-ghost" title="Пересобрать день с начала, без опоры на прошлую версию">
 					с нуля
 				</button>
-				<button
-					onclick={() => build(true, false)}
-					disabled={running}
-					class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] disabled:opacity-50 max-sm:min-h-10"
-					title="Дополнить прошлую сводку новыми фразами, не перечитывая день заново"
-				>
+				<button onclick={() => build(true, false)} disabled={running} class="btn btn-sm btn-outline" title="Дополнить прошлую сводку новыми фразами, не перечитывая день заново">
 					пересобрать
 				</button>
 			</div>
 		{/if}
 	</div>
 
+	<div id="insights-col" tabindex="-1" class="pb-10 pt-3 outline-none lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:px-5 lg:pb-6 lg:pt-4">
 	{#if reviewDays}
-		<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[#a49e8e]">
-			<span>за</span>
-			<button
-				onclick={() => loadReview(7)}
-				aria-pressed={reviewDays === 7}
-				class="min-h-7 rounded-full border px-2.5 transition max-sm:min-h-10 {reviewDays === 7
-					? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]'
-					: 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
-			>
-				7 дней
-			</button>
-			<button
-				onclick={() => loadReview(30)}
-				aria-pressed={reviewDays === 30}
-				class="min-h-7 rounded-full border px-2.5 transition max-sm:min-h-10 {reviewDays === 30
-					? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]'
-					: 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
-			>
-				30 дней
-			</button>
+		<div class="flex flex-wrap items-center gap-1.5 text-[13px] text-muted">
+			<span class="mr-1">за</span>
+			<button onclick={() => loadReview(7)} aria-pressed={reviewDays === 7} class="chip">7 дней</button>
+			<button onclick={() => loadReview(30)} aria-pressed={reviewDays === 30} class="chip">30 дней</button>
 		</div>
 		{#if reviewLoading}
-			<p class="mt-3 inline-flex items-center gap-2 text-[12px] text-[#a9bb95]">
-				<LoaderCircle size={14} class="animate-spin" aria-hidden="true" /> Собираю обзор…
+			<p class="mt-4 inline-flex items-center gap-2 text-[13px] text-sage">
+				<LoaderCircle size={15} class="animate-spin" aria-hidden="true" /> Собираю обзор…
 			</p>
 		{:else if reviewErr}
-			<p class="mt-3 text-[12px] text-[#e0a08a]">{reviewErr}</p>
+			<p role="alert" class="notice notice-error mt-4">{reviewErr}</p>
 		{:else if review}
 			{#if !review.dates?.length}
-				<p class="mt-3 text-[12px] text-[#a49e8e]">За этот период ещё нет собранных итогов.</p>
+				<p class="mt-4 text-[14px] text-muted">За этот период ещё нет собранных итогов.</p>
 			{:else}
-				<p class="mt-2 text-[11px] text-[#8a8576]">
+				<p class="mt-3 text-[12px] tabular-nums text-faint">
 					{review.from.slice(8)}.{review.from.slice(5, 7)} — {review.to.slice(8)}.{review.to.slice(5, 7)} · дней с итогами: {review.dates.length}
 				</p>
 				{#if review.mood?.top?.length || review.mood?.energyAvg != null}
-					<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-[#a49e8e]">
+					<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px] text-muted">
 						{#if review.mood?.top?.[0]}
-							<span>настроение: <span class="text-[#e7dfcf]">{review.mood.top[0].text}</span></span>
+							<span>настроение: <span class="text-paper">{review.mood.top[0].text}</span></span>
 						{/if}
 						{#if review.mood?.energyAvg != null}
-							<span>энергия: <span class="tabular-nums text-[#e7dfcf]">{review.mood.energyAvg}/5</span></span>
+							<span>энергия: <span class="tabular-nums text-paper">{review.mood.energyAvg}/5</span></span>
 						{/if}
 					</div>
 				{/if}
 				{#if review.tasks?.total}
-					<div class="mt-4 border-t border-[#26313a] pt-3">
-						<div class="flex items-baseline justify-between gap-3 text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">
-							<span>задачи</span>
-							<span class="normal-case tracking-normal tabular-nums">сделано {review.tasks.done} из {review.tasks.total}</span>
+					<div class="mt-6">
+						<div class="flex items-baseline justify-between gap-3">
+							{@render heading('задачи')}
+							<span class="text-[12px] tabular-nums text-faint">сделано {review.tasks.done} из {review.tasks.total}</span>
 						</div>
 						{#if review.tasks.open?.length}
-							<ul class="mt-1.5 space-y-1">
+							<ul class="dots mt-2 space-y-1.5">
 								{#each review.tasks.open as t (t.text + t.date)}
-									<li class="flex items-baseline gap-2 text-[12px] leading-snug text-[#e7dfcf]">
+									<li class="flex items-baseline gap-2 text-[14px] leading-snug text-paper-2">
 										<span class="min-w-0 flex-1">{t.text}</span>
-										<span class="shrink-0 font-mono text-[10px] text-[#8a8576]">{t.date.slice(8)}.{t.date.slice(5, 7)}</span>
+										<span class="shrink-0 text-[12px] tabular-nums text-faint">{t.date.slice(8)}.{t.date.slice(5, 7)}</span>
 									</li>
 								{/each}
 							</ul>
@@ -337,14 +314,14 @@
 				{/if}
 				{#each [['темы', review.topics], ['люди', review.people], ['места', review.places], ['деньги', review.money], ['здоровье', review.health], ['обещания', review.promises], ['открытые вопросы', review.open], ['необычное', review.curious]] as g (g[0])}
 					{#if g[1]?.length}
-						<div class="mt-4 border-t border-[#26313a] pt-3">
-							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{g[0]}</div>
-							<ul class="mt-1.5 space-y-1">
+						<div class="mt-6">
+							{@render heading(g[0])}
+							<ul class="dots mt-2 space-y-1.5">
 								{#each g[1] as it (it.text)}
-									<li class="flex items-baseline gap-2 text-[12px] leading-snug text-[#e7dfcf]">
+									<li class="flex items-baseline gap-2 text-[14px] leading-snug text-paper-2">
 										<span class="min-w-0 flex-1">{it.text}</span>
 										{#if it.count > 1}
-											<span class="shrink-0 rounded-full bg-[#131a20] px-1.5 text-[10px] tabular-nums text-[#a49e8e]">{it.count} дн.</span>
+											<span class="shrink-0 rounded-full bg-raised px-2 py-0.5 text-[11px] tabular-nums text-muted">{it.count} дн.</span>
 										{/if}
 									</li>
 								{/each}
@@ -356,130 +333,143 @@
 		{/if}
 	{:else}
 	{#if versions.length > 0}
-		<div class="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[11px] text-[#a49e8e]">
-			<span>версии</span>
+		<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto text-[12px] text-faint max-lg:-mx-4 max-lg:px-4 sm:flex-wrap">
+			<span class="mr-0.5 shrink-0">версии</span>
 			{#each versions as v (v.id)}
 				<button
 					onclick={() => pickVersion(v.id)}
 					title={v.kind === 'full' ? 'полная сборка' : 'дополнение'}
 					aria-pressed={isPicked(v.id)}
-					class="tabular-nums transition max-sm:inline-flex max-sm:min-h-10 max-sm:items-center max-sm:px-1 {isPicked(v.id) ? 'text-[#e2674c]' : 'hover:text-[#f2ecdd]'}"
+					class="chip shrink-0 tabular-nums max-sm:min-h-9 sm:min-h-7 sm:px-2.5"
 				>
 					{hhmmss(v.at)}{v.kind === 'full' ? '*' : ''}
 				</button>
 			{/each}
 			{#if viewingOld}
-				<button onclick={() => (viewId = null)} class="ml-auto text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10 max-sm:px-1">
-					к последней
-				</button>
+				<button onclick={() => (viewId = null)} class="btn btn-sm btn-ghost shrink-0">к последней</button>
 			{:else if versions.some((v) => v.kind === 'full')}
-				<span class="ml-auto text-[#8a8576]">* — с нуля</span>
+				<span class="shrink-0 pl-1">* — с нуля</span>
 			{/if}
 		</div>
 	{/if}
 
 	{#if running}
-		<p class="mt-3 inline-flex items-center gap-2 text-[12px] text-[#a9bb95]"><span class="size-1.5 animate-pulse rounded-full bg-[#a9bb95]"></span> Собираем…</p>
+		<p class="mt-4 inline-flex items-center gap-2.5 text-[13px] text-sage" role="status">
+			<span class="relative flex size-2"><span class="absolute inline-flex size-full animate-ping rounded-full bg-sage opacity-60 motion-reduce:hidden"></span><span class="relative size-2 rounded-full bg-sage"></span></span>
+			Собираем…
+		</p>
 	{:else if ins?.status === 'error'}
-		<div class="mt-3 flex flex-wrap items-center gap-3">
-			<p class="text-[12px] text-[#e0a08a]">{insError(ins)}</p>
-			<button
-				onclick={() => build(true, false)}
-				class="rounded border border-[#26313a] px-2.5 py-1 text-[12px] text-[#bcb6a6] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] max-sm:min-h-10"
-			>
-				повторить
-			</button>
+		<div role="alert" class="notice notice-error mt-4 flex-wrap">
+			<p class="min-w-0 flex-1">{insError(ins)}</p>
+			<button onclick={() => build(true, false)} class="btn btn-sm btn-outline">повторить</button>
 		</div>
 	{:else if ins?.status === 'empty'}
-		<p class="mt-3 text-[12px] text-[#a49e8e]">За день мало речи для итогов.</p>
+		<p class="mt-4 text-[14px] text-muted">За день мало речи для итогов.</p>
+	{:else if loaded && loadErr && !ins}
+		<div class="py-10 text-center">
+			<p class="text-[15px] text-paper-2">Не удалось загрузить итоги.</p>
+			<button onclick={load} class="btn btn-outline mt-3">Повторить</button>
+		</div>
 	{:else if loaded && (!ins || ins.status === 'none')}
-		<div class="mt-4 flex flex-wrap items-center gap-3">
-			<p class="text-[12px] text-[#a49e8e]">Итогов за этот день ещё нет.</p>
-			<button
-				onclick={() => build(false)}
-				class="rounded border border-[#26313a] px-3 py-1.5 text-[12px] text-[#f2ecdd] transition hover:border-[#a9bb95]/60 hover:bg-[#a9bb95]/10 max-sm:min-h-10"
-			>
-				Собрать итоги
-			</button>
+		<div class="py-10 text-center">
+			<p class="text-[15px] text-paper-2">Итогов за этот день ещё нет.</p>
+			<button onclick={() => build(false)} class="btn btn-primary mt-4">Собрать итоги</button>
+		</div>
+	{:else if !loaded}
+		<div class="mt-4 space-y-2.5" aria-busy="true" aria-label="Загружаю итоги">
+			{#each [100, 94, 98, 86, 60] as w}<div class="skeleton h-3.5" style="width: {w}%"></div>{/each}
 		</div>
 	{/if}
 
 	{#if data}
-		<div class={running ? 'opacity-50' : ''}>
+		<div class="transition-opacity {running ? 'opacity-50' : ''}">
 			{#each mainFields as f (f.key)}
 				{#if hasValue(f, data)}
 					{#if f.key === 'summary'}
-						<p class="mt-3 text-[14px] leading-relaxed text-[#e7dfcf]">{data[f.key]}</p>
+						<p class="mt-4 font-serif text-[16px] leading-[1.65] text-paper lg:text-[15px]">{data[f.key]}</p>
 					{:else if f.kind === 'mood'}
-						<div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-[#a49e8e]">
+						<div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-muted">
 							{#if data[f.key]?.label}
-								<span>состояние: <span class="text-[#e7dfcf]">{data[f.key].label}</span></span>
+								<span>состояние: <span class="text-paper">{data[f.key].label}</span></span>
 							{/if}
 							{#if data[f.key]?.energy}
-								<span>энергия: <span class="tabular-nums text-[#e7dfcf]">{data[f.key].energy}/5</span></span>
+								<span class="inline-flex items-center gap-2">
+									энергия: <span class="tabular-nums text-paper">{data[f.key].energy}/5</span>
+									<span class="flex gap-[3px]" aria-hidden="true">
+										{#each Array(5) as _, i}<span class="size-1.5 rounded-full {i < Number(data[f.key].energy) ? 'bg-amber' : 'bg-line'}"></span>{/each}
+									</span>
+								</span>
 							{/if}
 						</div>
 					{:else if f.key === 'quote'}
-						<blockquote class="mt-3 border-l-2 border-[#e2674c]/60 pl-3 text-[12px] italic leading-snug text-[#f2ecdd]">
-							«{data[f.key]}»
+						<blockquote class="mt-4 rounded-xl bg-raised/60 px-4 py-3 font-serif text-[15px] italic leading-relaxed text-paper">
+							<span class="text-ember" aria-hidden="true">«</span>{data[f.key]}<span class="text-ember" aria-hidden="true">»</span>
 						</blockquote>
 					{:else if f.key === 'tasks' && f.kind === 'list'}
-						<div class="mt-5 border-t border-[#26313a] pt-3">
-							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
-							<ul class="mt-2 space-y-1.5">
+						<div class="mt-6">
+							{@render heading(f.label)}
+							<ul class="-mx-1.5 mt-1.5">
 								{#each data[f.key] as it (it)}
 									<li>
-										<label class="flex min-h-10 cursor-pointer items-start gap-2.5 py-1.5 text-[13px] leading-snug sm:min-h-0 sm:py-0">
-											<span class="relative mt-0.5 inline-flex size-4 shrink-0">
+										<label class="flex cursor-pointer items-start gap-3 rounded-lg px-1.5 py-2.5 text-[14px] leading-snug transition-colors hover:bg-raised/70 sm:py-1.5">
+											<span class="relative mt-px inline-flex size-[18px] shrink-0">
 												<input
 													type="checkbox"
 													checked={!!tasksDone[it]}
 													onchange={() => toggleTask(it)}
-													class="peer size-4 cursor-pointer appearance-none rounded-[3px] border border-[#3a464f] bg-transparent checked:border-[#a9bb95] checked:bg-[#a9bb95] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#a9bb95]"
+													class="peer size-[18px] cursor-pointer appearance-none rounded-[5px] border border-[#46535f] bg-transparent transition-colors checked:border-sage checked:bg-sage hover:border-sage"
 												/>
-												<Check size={12} strokeWidth={3} class="pointer-events-none absolute inset-0 m-auto text-[#070a0e] opacity-0 transition-opacity peer-checked:opacity-100" aria-hidden="true" />
+												<Check size={13} strokeWidth={3} class="pointer-events-none absolute inset-0 m-auto text-night opacity-0 transition-opacity peer-checked:opacity-100" aria-hidden="true" />
 											</span>
-											<span class={tasksDone[it] ? 'text-[#8a8576] line-through' : 'text-[#f2ecdd]'}>{it}</span>
+											<span class={tasksDone[it] ? 'text-faint line-through' : 'text-paper'}>{it}</span>
 										</label>
 									</li>
 								{/each}
 							</ul>
 						</div>
+					{:else if f.key === 'topics' && f.kind === 'list'}
+						<div class="mt-5">
+							<h3 class="sr-only">{f.label}</h3>
+							<ul class="flex flex-wrap gap-1.5">
+								{#each data[f.key] as it (it)}<li class="rounded-full border border-line px-2.5 py-1 text-[13px] leading-snug text-paper-2">{it}</li>{/each}
+							</ul>
+						</div>
 					{:else if f.kind === 'list'}
-						<div class="mt-5 border-t border-[#26313a] pt-3">
-							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
-							<ul class="mt-1.5 space-y-1">
-								{#each data[f.key] as it (it)}<li class="text-[12px] leading-snug text-[#e7dfcf]">{it}</li>{/each}
+						<div class="mt-6">
+							{@render heading(f.label)}
+							<ul class="dots mt-2 space-y-1.5">
+								{#each data[f.key] as it (it)}<li class="text-[14px] leading-snug text-paper-2">{it}</li>{/each}
 							</ul>
 						</div>
 					{:else}
-						<div class="mt-5 border-t border-[#26313a] pt-3">
-							<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
-							<p class="mt-1.5 whitespace-pre-line text-[12px] leading-snug text-[#e7dfcf]">{data[f.key]}</p>
+						<div class="mt-6">
+							{@render heading(f.label)}
+							<p class="mt-2 whitespace-pre-line text-[14px] leading-snug text-paper-2">{data[f.key]}</p>
 						</div>
 					{/if}
 				{/if}
 			{/each}
 
 			{#if extraVisible.length}
-				<details class="mt-5 border-t border-[#26313a] pt-3 text-[12px]">
-					<summary class="cursor-pointer select-none text-[11px] text-[#a49e8e] hover:text-[#bcb6a6] max-sm:py-2.5">
-						{extraSummary}
+				<details class="group mt-6 border-t border-line-soft pt-2">
+					<summary class="flex cursor-pointer select-none list-none items-center gap-1.5 rounded-md py-2 text-[13px] text-muted transition-colors hover:text-paper [&::-webkit-details-marker]:hidden">
+						<ChevronRight size={14} class="shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+						<span class="min-w-0">{extraSummary}</span>
 					</summary>
-					<div class="mt-3 space-y-4">
+					<div class="space-y-5 pb-2 pt-2">
 						{#each extraVisible as f (f.key)}
 							<div>
-								<div class="text-[10px] uppercase tracking-[0.12em] text-[#8a8576]">{f.label}</div>
+								{@render heading(f.label)}
 								{#if f.kind === 'list'}
-									<ul class="mt-1 space-y-1">
-										{#each data[f.key] as it (it)}<li class="leading-snug text-[#e7dfcf]">{it}</li>{/each}
+									<ul class="dots mt-2 space-y-1.5">
+										{#each data[f.key] as it (it)}<li class="text-[14px] leading-snug text-paper-2">{it}</li>{/each}
 									</ul>
 								{:else if f.kind === 'mood'}
-									<p class="mt-1 leading-snug text-[#e7dfcf]">
+									<p class="mt-2 text-[14px] leading-snug text-paper-2">
 										{data[f.key]?.label}{data[f.key]?.energy ? ` · энергия ${data[f.key].energy}/5` : ''}
 									</p>
 								{:else}
-									<p class="mt-1 whitespace-pre-line leading-snug text-[#e7dfcf]">{data[f.key]}</p>
+									<p class="mt-2 whitespace-pre-line text-[14px] leading-snug text-paper-2">{data[f.key]}</p>
 								{/if}
 							</div>
 						{/each}
@@ -487,26 +477,29 @@
 				</details>
 			{/if}
 
-			<div class="mt-5 flex items-baseline gap-3 border-t border-[#26313a] pt-3 text-[11px] text-[#8a8576]">
-				<span>собрано {meta.at ? hhmmss(meta.at) : ''}</span>
+			<div class="mt-5 flex items-baseline gap-3 border-t border-line-soft pt-3 text-[12px] text-faint">
+				<span class="shrink-0 tabular-nums">собрано {meta.at ? hhmmss(meta.at) : ''}</span>
 				<span class="truncate">{meta.model ?? ''}</span>
 			</div>
 		</div>
 	{/if}
 
-	{#if loaded}
-		<details class="mt-3 text-[11px] text-[#a49e8e]">
-			<summary class="cursor-pointer select-none hover:text-[#bcb6a6] max-sm:py-2.5">что собрано</summary>
+	{#if loaded && !(loadErr && !ins)}
+		<details class="group mt-1 text-[12px] text-muted">
+			<summary class="flex cursor-pointer select-none list-none items-center gap-1.5 rounded-md py-2 text-[13px] transition-colors hover:text-paper [&::-webkit-details-marker]:hidden">
+				<ChevronRight size={14} class="shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+				что собрано
+			</summary>
 			{#if builds.length === 0}
-				<p class="mt-2">Сборок ещё не было.</p>
+				<p class="pb-2 pl-5">Сборок ещё не было.</p>
 			{:else}
-				<ul class="mt-2 space-y-1">
+				<ul class="space-y-1.5 pb-2 pl-5 tabular-nums">
 					{#each builds as b (b.id)}
 						<li class="flex items-baseline gap-2">
-							<span class="w-[56px] shrink-0 font-mono tabular-nums">{hhmmss(b.started)}</span>
-							<span class="w-[48px] shrink-0">{b.status === 'ok' ? 'успех' : b.status === 'running' ? 'идёт' : 'ошибка'}</span>
-							<span class="w-[54px] shrink-0 tabular-nums">{buildDur(b)}</span>
-							<span class="min-w-0 flex-1 truncate">{b.error ?? b.model ?? ''}</span>
+							<span class="w-[58px] shrink-0">{hhmmss(b.started)}</span>
+							<span class="w-[50px] shrink-0 {b.status === 'ok' ? 'text-sage' : b.status === 'running' ? 'text-paper-2' : 'text-rose'}">{b.status === 'ok' ? 'успех' : b.status === 'running' ? 'идёт' : 'ошибка'}</span>
+							<span class="w-[70px] shrink-0">{buildDur(b)}</span>
+							<span class="min-w-0 flex-1 truncate text-faint" title={b.error ?? b.model ?? ''}>{b.error ?? b.model ?? ''}</span>
 						</li>
 					{/each}
 				</ul>
@@ -514,4 +507,5 @@
 		</details>
 	{/if}
 	{/if}
+	</div>
 </section>

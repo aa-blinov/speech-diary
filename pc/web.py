@@ -1065,6 +1065,64 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._json({"status": "error", "error": str(e)}, 500)
             return
+        if path == "/api/llm/models":
+            try:
+                req = self._body()
+                if not isinstance(req, dict):
+                    raise ValueError("bad json")
+                key = req.get("key")
+                if key is not None and not isinstance(key, str):
+                    raise ValueError("bad key")
+                models = insights.fetch_models(key.strip() if key and key.strip() else None)
+                self._json({"ok": True, "models": models, "llm": insights.llm_status()})
+            except insights.LlmError as e:
+                if e.status in (401, 403):
+                    msg = "токен OpenCode Go не принят"
+                elif e.status:
+                    msg = f"OpenCode Go ответил HTTP {e.status}"
+                else:
+                    msg = "не удалось связаться с OpenCode Go"
+                self._json({"ok": False, "error": msg, "status": e.status}, 400)
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 500)
+            return
+        if path == "/api/llm/check":
+            try:
+                req = self._body()
+                if not isinstance(req, dict):
+                    raise ValueError("bad json")
+                key = req.get("key")
+                model = req.get("model")
+                if key is not None and not isinstance(key, str):
+                    raise ValueError("bad key")
+                if model is not None and not isinstance(model, str):
+                    raise ValueError("bad model")
+                res = insights.check_llm(
+                    model=model.strip() if model and model.strip() else None,
+                    key=key.strip() if key and key.strip() else None,
+                )
+                self._json({"ok": True, **res, "llm": insights.llm_status()})
+            except insights.LlmError as e:
+                if e.status in (401, 403):
+                    msg = "токен OpenCode Go не принят"
+                elif e.status == 429:
+                    msg = "модель сейчас перегружена (HTTP 429)"
+                elif e.status:
+                    msg = f"модель ответила HTTP {e.status}"
+                elif "empty answer" in e.body:
+                    msg = "модель вернула пустой ответ"
+                elif "bad answer" in e.body:
+                    msg = "модель ответила не JSON"
+                else:
+                    msg = "модель не ответила: " + e.body[:120]
+                self._json({"ok": False, "error": msg, "status": e.status}, 400)
+            except ValueError as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+            except Exception as e:
+                self._json({"ok": False, "error": str(e)}, 500)
+            return
         if path == "/api/settings":
             try:
                 req = self._body()
@@ -1076,16 +1134,27 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"ok": True, "preview": insights.prompts_for(cfg),
                                 "hash": insights.config_hash(cfg)})
                     return
+                if req.get("llm") is not None:
+                    llm_req = req.get("llm")
+                    if not isinstance(llm_req, dict):
+                        raise ValueError("LLM: неверный формат настроек")
+                    insights.set_llm_settings(
+                        key=llm_req.get("key") if "key" in llm_req else None,
+                        model=llm_req.get("model") if "model" in llm_req else None,
+                    )
                 if req.get("action") == "reset":
                     cfg = insights.reset_config()
-                else:
+                elif "config" in req:
                     cfg = insights.save_config(req.get("config"))
+                else:
+                    cfg = insights.get_config()
                 self._json({
                     "ok": True,
                     "config": cfg,
                     "defaults": insights.default_config(),
                     "preview": insights.prompts_for(cfg),
                     "hash": insights.config_hash(cfg),
+                    "llm": insights.llm_status(),
                 })
             except ValueError as e:
                 self._json({"ok": False, "error": str(e)}, 400)
@@ -1249,7 +1318,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "bad date"}, 400)
                 return
             date = d or latest_date()
-            self._json(store.get_insight(date) or {"status": "none", "date": date})
+            ins = store.get_insight(date) or {"status": "none", "date": date}
+            if ins.get("status") == "none":
+                try:
+                    if len("\n".join(insights.day_lines(date))) < 400:
+                        ins = {"status": "empty", "date": date}
+                except Exception:
+                    pass
+            if ins.get("status") == "running" and time.time() - float(ins.get("at") or 0) > 60:
+                lock = config.ROOT / "insights.lock"
+                alive = False
+                try:
+                    owner = int(lock.read_text(encoding="utf-8").strip() or "0")
+                    age = time.time() - lock.stat().st_mtime
+                    alive = bool(owner and config.pid_alive(owner) and age < 1800)
+                except Exception:
+                    alive = False
+                if not alive:
+                    ins["status"] = "error"
+                    ins["errors"] = [{"error": "сборка прервана, нажми пересобрать"}]
+            self._json(ins)
             return
         if path == "/api/day":
             d = clean_date(q.get("date", [""])[0])
@@ -1350,6 +1438,7 @@ class Handler(BaseHTTPRequestHandler):
                 "defaults": insights.default_config(),
                 "preview": insights.prompts_for(cfg),
                 "hash": insights.config_hash(cfg),
+                "llm": insights.llm_status(),
             })
             return
         if path.startswith("/api/"):

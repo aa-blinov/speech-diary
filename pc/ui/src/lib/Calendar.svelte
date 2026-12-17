@@ -41,16 +41,16 @@
 	const iso = (d: number) => `${ym}-${String(d).padStart(2, '0')}`;
 </script>
 
-<div class="w-[262px]">
-	<div class="mb-2 flex items-center justify-between text-[13px]">
-		<button onclick={() => shift(-1)} aria-label="Предыдущий месяц" class="grid size-8 place-items-center text-[#bcb6a6] hover:text-[#f2ecdd]"><ChevronLeft size={16} /></button>
-		<span class="text-[#f2ecdd]">{MONTHS[m - 1]} {y}</span>
-		<button onclick={() => shift(1)} aria-label="Следующий месяц" class="grid size-8 place-items-center text-[#bcb6a6] hover:text-[#f2ecdd]"><ChevronRight size={16} /></button>
+<div class="w-full sm:w-[280px]">
+	<div class="mb-2 flex items-center justify-between">
+		<button onclick={() => shift(-1)} aria-label="Предыдущий месяц" class="icon-btn"><ChevronLeft size={17} aria-hidden="true" /></button>
+		<span class="text-[14px] font-medium text-paper">{MONTHS[m - 1]} {y}</span>
+		<button onclick={() => shift(1)} aria-label="Следующий месяц" class="icon-btn"><ChevronRight size={17} aria-hidden="true" /></button>
 	</div>
-	<div class="grid grid-cols-7 text-center text-[10px] text-[#a49e8e]">
-		{#each ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'] as w}<span class="pb-1">{w}</span>{/each}
+	<div class="grid grid-cols-7 text-center text-[11px] text-faint">
+		{#each ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'] as w}<span class="pb-1.5">{w}</span>{/each}
 	</div>
-	<div class="grid grid-cols-7 border-t border-[#26313a]">
+	<div class="grid grid-cols-7 gap-0.5">
 		{#each Array(lead) as _}<span></span>{/each}
 		{#each Array(count) as _, i}
 			{@const d = iso(i + 1)}
@@ -60,17 +60,20 @@
 				disabled={d > today}
 				title={min ? `${min} мин речи` : ''}
 				aria-current={d === day ? 'date' : undefined}
-				class="flex h-10 flex-col items-center justify-between pb-0.5 pt-1 text-[12px] tabular-nums transition disabled:text-[#3a464f] {d === day
-					? 'text-[#f2ecdd] shadow-[inset_0_0_0_1px_#e2674c]'
+				class="flex h-11 flex-col items-center justify-between rounded-lg pb-1 pt-1.5 text-[13px] tabular-nums transition-colors disabled:pointer-events-none disabled:text-[#3a464f] sm:h-10 {d === day
+					? 'bg-ember/15 font-medium text-paper ring-1 ring-inset ring-ember/70'
 					: d === today
-						? 'text-[#f2ecdd] hover:bg-[#0d1216]'
-						: 'text-[#bcb6a6] hover:bg-[#0d1216]'}"
+						? 'text-paper ring-1 ring-inset ring-line hover:bg-raised'
+						: 'text-paper-2 hover:bg-raised'}"
 			>
 				<span>{i + 1}</span>
-				<span class="w-3 rounded-t-[1px] {min ? 'bg-[#a9bb95]' : ''}" style="height: {min ? Math.max(2, Math.round((min / maxMin) * 12)) : 0}px"></span>
+				<span class="w-3.5 rounded-full {min ? 'bg-sage' : ''}" style="height: {min ? Math.max(2, Math.round((min / maxMin) * 10)) : 0}px"></span>
 			</button>
 		{/each}
 	</div>
-	{#if failed}<p class="mt-2 text-[11px] text-[#e0a08a]">Минуты речи не загрузились</p>{/if}
-	<button onclick={() => onpick(today)} class="mt-2 text-[12px] text-[#bcb6a6] hover:text-[#f2ecdd]">сегодня</button>
+	<div class="mt-3 flex items-center justify-between gap-3 border-t border-line-soft pt-2.5">
+		<span class="flex items-center gap-1.5 text-[11px] text-faint"><span class="h-2 w-3.5 rounded-full bg-sage"></span> минуты речи за день</span>
+		<button onclick={() => onpick(today)} class="btn btn-sm btn-ghost">сегодня</button>
+	</div>
+	{#if failed}<p class="mt-2 text-[12px] text-rose">Минуты речи не загрузились</p>{/if}
 </div>

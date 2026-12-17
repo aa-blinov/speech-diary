@@ -62,6 +62,10 @@
 	let mode = $state<'phrases' | 'insights'>(prefs.mode);
 	let busy = $state<string | null>(null);
 	let settingsOpen = $state(false);
+	let searchActive = $state(false);
+	let searchEl: HTMLElement | undefined = $state();
+	// desktop shows both columns, so the phone tab semantics do not apply there
+	let wide = $state(typeof matchMedia !== 'undefined' && matchMedia('(min-width: 1024px)').matches);
 	let tabBtns: Record<string, HTMLButtonElement> = {};
 
 	let qInput = $state('');
@@ -293,16 +297,22 @@
 				askSources = [];
 				askErr = '';
 				runSearch(term);
-				window.scrollTo(0, 0);
+				tick().then(() => searchScroller().scrollTo(0, 0));
 			} else {
-				tick().then(() => requestAnimationFrame(() => window.scrollTo(0, searchScroll)));
+				tick().then(() => requestAnimationFrame(() => searchScroller().scrollTo(0, searchScroll)));
 			}
 		});
 	});
 
+	/** On desktop the results scroll inside their own pane; on small screens the page does. */
+	function searchScroller(): Element {
+		if (searchEl && getComputedStyle(searchEl).overflowY === 'auto') return searchEl;
+		return document.scrollingElement ?? document.documentElement;
+	}
+
 	function openResult() {
 		cameFromSearch = true;
-		searchScroll = window.scrollY;
+		searchScroll = searchScroller().scrollTop;
 		mode = 'phrases';
 	}
 
@@ -323,6 +333,14 @@
 	$effect(() => {
 		document.title = (route.view === 'search' ? `Поиск · ` : `${fmtDay(route.day)} · `) + 'Дневник речи';
 	});
+
+	/** Skip links: bring the column on screen (phone shows one at a time) and focus it. */
+	async function showCol(which: 'phrases' | 'insights') {
+		if (route.view !== 'day') return;
+		mode = which;
+		await tick();
+		document.getElementById(which === 'phrases' ? 'feed-col' : 'insights-col')?.focus();
+	}
 
 	function onTabKey(e: KeyboardEvent) {
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -381,6 +399,10 @@
 			if (!document.hidden) load();
 		};
 		const onDataChanged = () => load();
+		const mq = matchMedia('(min-width: 1024px)');
+		const onWide = () => (wide = mq.matches);
+		// addListener: the old Android Chrome on the phone has no addEventListener here
+		mq.addListener(onWide);
 		window.addEventListener('hashchange', syncRoute);
 		window.addEventListener('keydown', onKey);
 		window.addEventListener('diary-data-changed', onDataChanged);
@@ -391,6 +413,7 @@
 		return () => {
 			clearTimeout(timer);
 			clearTimeout(searchTimer);
+			mq.removeListener(onWide);
 			window.removeEventListener('hashchange', syncRoute);
 			window.removeEventListener('keydown', onKey);
 			window.removeEventListener('diary-data-changed', onDataChanged);
@@ -402,165 +425,169 @@
 	});
 </script>
 
-<div class="min-h-dvh bg-[#070a0e] text-[#f2ecdd] antialiased lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
+<div class="min-h-dvh bg-night text-paper lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
 	<nav
 		aria-label="Быстрый переход"
-		class="sr-only focus-within:not-sr-only focus-within:fixed focus-within:left-2 focus-within:top-2 focus-within:z-50 focus-within:flex focus-within:gap-2 focus-within:rounded focus-within:border focus-within:border-[#26313a] focus-within:bg-[#0b0f13] focus-within:p-1.5"
+		class="sr-only focus-within:not-sr-only focus-within:fixed focus-within:left-2 focus-within:top-2 focus-within:z-50 focus-within:flex focus-within:gap-1 focus-within:rounded-xl focus-within:border focus-within:border-line focus-within:bg-surface focus-within:p-1.5"
 	>
-		<button onclick={() => document.getElementById('feed-col')?.focus()} class="rounded px-3 py-2 text-[12px] text-[#f2ecdd] hover:bg-[#131a20]">к фразам</button>
-		<button onclick={() => document.getElementById('insights-col')?.focus()} class="rounded px-3 py-2 text-[12px] text-[#f2ecdd] hover:bg-[#131a20]">к итогам</button>
+		<button onclick={() => showCol('phrases')} class="btn btn-sm btn-ghost">к фразам</button>
+		<button onclick={() => showCol('insights')} class="btn btn-sm btn-ghost">к итогам</button>
 	</nav>
-	<header class="sticky top-0 z-30 border-b border-[#26313a] bg-[#070a0e]/95 backdrop-blur-sm">
-		<div class="mx-auto max-w-6xl px-4 sm:px-6">
-			<div class="flex h-11 items-center gap-1 sm:h-14 sm:gap-4">
-				<h1 class="hidden shrink-0 text-[15px] font-medium tracking-tight sm:block">Дневник речи</h1>
+
+	<header class="sticky top-0 z-30 border-b border-line bg-night lg:shrink-0">
+		<div class="mx-auto flex h-[52px] max-w-[1360px] items-center gap-1 px-3 sm:gap-3 sm:px-6 lg:h-14 lg:gap-4">
+			<h1 class="hidden shrink-0 font-serif text-[18px] font-medium tracking-[-0.01em] text-paper md:block">Дневник речи</h1>
+			<div class="min-w-0 {searchActive ? 'max-sm:hidden' : ''}">
 				<DateNav day={viewDay} {today} onpick={goDay} />
-				<SearchBox bind:this={searchBox} bind:value={qInput} oninput={onSearchInput} onsubmit={onSearchSubmit} onescape={() => route.view === 'search' && leaveSearch()} />
-				<div class="ml-auto flex shrink-0 items-center gap-0.5 sm:ml-0 sm:gap-1">
-					<TasksPopover />
-					<button
-						onclick={() => (settingsOpen = true)}
-						aria-label="Настройки итогов"
-						title="Настройки структуры и промптов итогов"
-						class="grid size-9 place-items-center rounded text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:size-10"
-					>
-						<Settings size={17} aria-hidden="true" />
-					</button>
-					<StatusDot {st} {err} onrefresh={load} />
-				</div>
+			</div>
+			<div class="flex items-center max-sm:ml-auto sm:min-w-0 sm:flex-1 {searchActive ? 'max-sm:min-w-0 max-sm:flex-1' : 'max-sm:shrink-0'}">
+				<SearchBox
+					bind:this={searchBox}
+					bind:value={qInput}
+					bind:active={searchActive}
+					pinned={route.view === 'search'}
+					oninput={onSearchInput}
+					onsubmit={onSearchSubmit}
+					onescape={() => route.view === 'search' && leaveSearch()}
+				/>
+			</div>
+			<div class="flex shrink-0 items-center gap-0.5 sm:gap-1.5 {searchActive ? 'max-sm:hidden' : ''}">
+				<TasksPopover />
+				<button onclick={() => (settingsOpen = true)} aria-label="Настройки итогов" title="Настройки структуры и промптов итогов" class="icon-btn">
+					<Settings size={18} aria-hidden="true" />
+				</button>
+				<StatusDot {st} {err} onrefresh={load} />
 			</div>
 		</div>
 	</header>
 
-	{#if err && !st}
-		<div class="border-b border-[#e2674c]/30 bg-[#e2674c]/5 px-4 py-2 text-[12px] text-[#e08a78] sm:px-6">{err}</div>
-	{/if}
-	{#if markErr}
-		<div role="alert" class="flex items-center gap-3 border-b border-[#e2674c]/30 bg-[#e2674c]/10 px-4 py-2 text-[12px] text-[#e08a78] sm:px-6">
-			<span class="min-w-0 flex-1">{markErr}</span>
-			<button onclick={() => (markErr = '')} aria-label="Скрыть сообщение" class="inline-flex shrink-0 items-center justify-center text-[#f2ecdd] max-sm:min-h-10 max-sm:min-w-10"><X size={16} aria-hidden="true" /></button>
+	{#if (err && !st) || markErr}
+		<div class="mx-auto w-full max-w-[1360px] space-y-2 px-3 pt-3 sm:px-6 lg:shrink-0">
+			{#if err && !st}
+				<div role="status" class="notice notice-error">{err}</div>
+			{/if}
+			{#if markErr}
+				<div role="alert" class="notice notice-error">
+					<span class="min-w-0 flex-1">{markErr}</span>
+					<button onclick={() => (markErr = '')} aria-label="Скрыть сообщение" class="icon-btn icon-btn-sm -my-1 -mr-1.5 text-rose"><X size={16} aria-hidden="true" /></button>
+				</div>
+			{/if}
 		</div>
 	{/if}
 
-	<div class="mx-auto max-w-6xl px-4 sm:px-6 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
-		{#if route.view === 'search'}
-			<div class="py-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
-				<div class="mb-3 flex flex-wrap items-center gap-2">
-					<div class="flex flex-wrap items-center gap-1 text-[11px] text-[#a49e8e]" role="group" aria-label="За какой период искать">
-						{#each [[0, 'всё время'], [1, 'сегодня'], [7, '7 дней'], [30, '30 дней']] as [d, label] (d)}
+	{#if route.view === 'search'}
+		<main bind:this={searchEl} class="lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain">
+			<div class="mx-auto max-w-[1360px] px-4 pb-10 pt-4 sm:px-6">
+				<div class="max-w-4xl">
+					<div class="mb-4 flex flex-wrap items-center gap-2">
+						<div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto max-sm:-mx-4 max-sm:w-screen max-sm:px-4" role="group" aria-label="За какой период искать">
+							{#each [[0, 'всё время'], [1, 'сегодня'], [7, '7 дней'], [30, '30 дней']] as [d, label] (d)}
+								<button type="button" onclick={() => setSearchDays(d as number)} aria-pressed={searchDays === d} class="chip shrink-0">
+									{label}
+								</button>
+							{/each}
+						</div>
+						<button
+							type="button"
+							onclick={askArchive}
+							disabled={askState === 'loading' || route.q.trim().length < 2}
+							class="btn btn-sage max-sm:w-full sm:ml-auto"
+						>
+							{#if askState === 'loading'}
+								<LoaderCircle size={15} class="animate-spin" aria-hidden="true" /> Думаю…
+							{:else}
+								<Sparkles size={15} aria-hidden="true" /> Спросить архив
+							{/if}
+						</button>
+					</div>
+
+					{#if askState === 'ok' || askState === 'error'}
+						<div class="mb-5 rounded-2xl border border-line bg-surface px-4 py-3.5">
+							<div class="flex items-center gap-2 text-[13px] font-medium text-sage">
+								<Sparkles size={14} aria-hidden="true" /> Ответ по архиву
+								{#if askState === 'ok' && !askUsedLlm}
+									<span class="font-normal text-faint">· по совпадениям слов</span>
+								{/if}
+								<button type="button" onclick={() => (askState = 'idle')} aria-label="Скрыть ответ" class="icon-btn icon-btn-sm -my-1 -mr-2 ml-auto">
+									<X size={15} aria-hidden="true" />
+								</button>
+							</div>
+							{#if askState === 'error'}
+								<p role="alert" class="mt-2 text-[14px] text-rose">{askErr}</p>
+							{:else}
+								<p class="mt-2 max-w-[70ch] whitespace-pre-line font-serif text-[16px] leading-[1.65] text-paper">{askAnswer}</p>
+								{#if askSources.length}
+									<div class="mt-4 border-t border-line-soft pt-3 text-[13px] font-semibold text-muted">Источники</div>
+									<ul class="-mx-2 mt-1">
+										{#each askSources as s (s.date + s.t + s.text)}
+											<li>
+												<a href={dayHash(s.date, s.t, '')} class="flex flex-wrap items-baseline gap-x-3 rounded-lg px-2 py-1.5 text-[14px] leading-snug text-paper-2 transition-colors hover:bg-raised hover:text-paper max-sm:py-2.5">
+													<span class="shrink-0 text-[12px] tabular-nums text-faint">{s.date} {s.t}</span>
+													<span class="min-w-0 flex-1 max-sm:basis-full">{s.text}</span>
+												</a>
+											</li>
+										{/each}
+									</ul>
+								{/if}
+							{/if}
+						</div>
+					{/if}
+
+					<SearchResults
+						q={route.q}
+						{hits}
+						total={hitsTotal}
+						status={hitsStatus}
+						onretry={() => runSearch(route.q.trim())}
+						onmore={moreHits}
+						onopen={openResult}
+					/>
+				</div>
+			</div>
+		</main>
+	{:else}
+		<main class="mx-auto w-full max-w-[1360px] px-4 sm:px-6 lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_400px] lg:grid-rows-[minmax(0,1fr)] lg:gap-7 2xl:grid-cols-[minmax(0,1fr)_440px]">
+			<div class="min-w-0 lg:flex lg:min-h-0 lg:flex-col">
+				<div class="pt-4 lg:shrink-0">
+					<DayStrip st={stDay} />
+					<div class="mt-3">
+						<Ruler hours={stDay?.hours ?? Array(24).fill(0)} nowHour={route.day === today ? nowHour : null} onpick={jumpHour} />
+					</div>
+					{#if pastDay}
+						<div class="notice notice-warn mt-3 flex-wrap gap-y-2">
+							<span class="min-w-0 flex-1">Открыт прошлый день: {fmtDay(route.day)}. Сегодня {fmtDay(today)}.</span>
+							<button onclick={() => goDay(today)} class="btn btn-sm border-amber/50 text-[#f0d9a8] hover:bg-amber/15">Открыть сегодня</button>
+						</div>
+					{/if}
+				</div>
+
+				<!-- phone and tablet: one column at a time; desktop shows both, so no switch -->
+				<div class="sticky top-[52px] z-20 -mx-4 mt-3 border-b border-line bg-night px-4 py-1.5 sm:-mx-6 sm:px-6 lg:hidden">
+					<div class="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1" role="tablist" aria-label="Что показать">
+						{#each [['phrases', 'Фразы'], ['insights', 'Итоги']] as [key, label] (key)}
 							<button
-								type="button"
-								onclick={() => setSearchDays(d as number)}
-								aria-pressed={searchDays === d}
-								class="min-h-8 rounded-full border px-2.5 transition max-sm:min-h-10 {searchDays === d
-									? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]'
-									: 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
+								bind:this={tabBtns[key]}
+								role="tab"
+								id="tab-{key}"
+								aria-selected={mode === key}
+								aria-controls="panel-{key}"
+								tabindex={mode === key ? 0 : -1}
+								onkeydown={onTabKey}
+								onclick={() => (mode = key as 'phrases' | 'insights')}
+								class="h-9 rounded-lg text-[14px] font-medium transition-colors {mode === key ? 'bg-raised text-paper shadow-[inset_0_0_0_1px_var(--color-line)]' : 'text-muted hover:text-paper'}"
 							>
 								{label}
+								{#if key === 'phrases' && stDay}<span class="ml-1 text-[12px] font-normal tabular-nums text-faint">{stDay.segments}</span>{/if}
 							</button>
 						{/each}
 					</div>
-					<button
-						type="button"
-						onclick={askArchive}
-						disabled={askState === 'loading' || route.q.trim().length < 2}
-						class="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#a9bb95]/50 px-3 py-1.5 text-[12px] text-[#dcebc8] transition hover:bg-[#a9bb95]/10 disabled:opacity-50 max-sm:min-h-10"
-					>
-						{#if askState === 'loading'}
-							<LoaderCircle size={14} class="animate-spin" aria-hidden="true" /> Думаю…
-						{:else}
-							<Sparkles size={14} aria-hidden="true" /> Спросить архив
-						{/if}
-					</button>
 				</div>
 
-				{#if askState === 'ok' || askState === 'error'}
-					<div class="mb-4 rounded-lg border border-[#26313a] bg-[#0b0f13] px-3 py-3 text-[13px]">
-						<div class="flex items-center gap-2 text-[11px] uppercase tracking-[0.12em] text-[#8a8576]">
-							<Sparkles size={13} aria-hidden="true" /> Ответ по архиву
-							{#if askState === 'ok' && !askUsedLlm}
-								<span class="normal-case tracking-normal">· по совпадениям слов</span>
-							{/if}
-							<button
-								type="button"
-								onclick={() => (askState = 'idle')}
-								aria-label="Скрыть ответ"
-								class="ml-auto grid size-7 place-items-center rounded text-[#a49e8e] transition hover:text-[#f2ecdd] max-sm:size-10"
-							>
-								<X size={14} aria-hidden="true" />
-							</button>
-						</div>
-						{#if askState === 'error'}
-							<p role="alert" class="mt-2 text-[12px] text-[#e08a78]">{askErr}</p>
-						{:else}
-							<p class="mt-2 whitespace-pre-line leading-relaxed text-[#e7dfcf]">{askAnswer}</p>
-							{#if askSources.length}
-								<div class="mt-3 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">Источники</div>
-								<ul class="mt-1 space-y-1">
-									{#each askSources as s (s.date + s.t + s.text)}
-										<li class="text-[12px] leading-snug">
-											<a href={dayHash(s.date, s.t, '')} class="text-[#bcb6a6] transition hover:text-[#f2ecdd]">
-												<span class="font-mono tabular-nums text-[#8a8576]">{s.date} {s.t}</span> — {s.text}
-											</a>
-										</li>
-									{/each}
-								</ul>
-							{/if}
-						{/if}
-					</div>
-				{/if}
-
-				<SearchResults
-					q={route.q}
-					{hits}
-					total={hitsTotal}
-					status={hitsStatus}
-					onretry={() => runSearch(route.q.trim())}
-					onmore={moreHits}
-					onopen={openResult}
-				/>
-			</div>
-		{:else}
-			<div class="pt-4">
-				<DayStrip st={stDay} />
-				<div class="mt-3">
-					<Ruler hours={stDay?.hours ?? Array(24).fill(0)} nowHour={route.day === today ? nowHour : null} onpick={jumpHour} />
-				</div>
-			</div>
-
-			{#if pastDay}
-				<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-[#d9a441]/35 bg-[#d9a441]/[0.07] px-3 py-2 text-[12px] text-[#e7dfcf]">
-					<span>Открыт прошлый день: {fmtDay(route.day)}. Сегодня {fmtDay(today)}.</span>
-					<button
-						onclick={() => goDay(today)}
-						class="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[#d9a441]/50 px-2.5 text-[12px] text-[#f0d9a8] transition hover:bg-[#d9a441]/15 max-sm:min-h-10"
-					>
-						Открыть сегодня
-					</button>
-				</div>
-			{/if}
-
-			<div class="mt-3 flex gap-5 border-b border-[#26313a] text-[13px] lg:hidden" role="tablist" aria-label="Что показать" onkeydown={onTabKey}>
-				{#each [['phrases', 'Фразы'], ['insights', 'Итоги']] as [key, label] (key)}
-					<button
-						bind:this={tabBtns[key]}
-						role="tab"
-						aria-selected={mode === key}
-						tabindex={mode === key ? 0 : -1}
-						onclick={() => (mode = key as 'phrases' | 'insights')}
-						class="-mb-px min-h-10 min-w-10 border-b-2 px-1 text-center transition {mode === key ? 'border-[#e2674c] text-[#f2ecdd]' : 'border-transparent text-[#a49e8e] hover:text-[#f2ecdd]'}"
-					>
-						{label}
-					</button>
-				{/each}
-			</div>
-
-			<main class="grid gap-8 pb-10 pt-1 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:gap-10 lg:overflow-hidden lg:pt-3 lg:pb-3">
-				<div id="feed-col" tabindex="-1" class="min-w-0 outline-none lg:h-full lg:min-h-0 {mode === 'insights' ? 'max-lg:hidden' : ''}">
+				<div id="panel-phrases" role={wide ? undefined : 'tabpanel'} aria-labelledby={wide ? undefined : 'tab-phrases'} class="min-w-0 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col {mode === 'insights' ? 'max-lg:hidden' : ''}">
 					{#if route.q}
-						<div class="sticky top-11 z-20 -mx-4 flex items-center gap-3 border-b border-[#26313a] bg-[#070a0e]/95 px-4 py-1.5 text-[12px] text-[#bcb6a6] backdrop-blur-sm sm:top-14 sm:-mx-0 sm:px-0 sm:py-2">
-							<span class="min-w-0 truncate">Из поиска «{route.q}»</span>
-							<button onclick={backToResults} class="ml-auto shrink-0 text-[#e2674c] underline underline-offset-4 max-sm:min-h-10 max-sm:px-1">назад к результатам</button>
+						<div class="notice sticky top-[113px] z-10 mt-2 bg-night py-1.5 lg:static lg:shrink-0">
+							<span class="min-w-0 flex-1 truncate">Из поиска «{route.q}»</span>
+							<button onclick={backToResults} class="link shrink-0 max-sm:py-2">назад к результатам</button>
 						</div>
 					{/if}
 					{#key route.day}
@@ -581,12 +608,18 @@
 						/>
 					{/key}
 				</div>
-				<aside id="insights-col" tabindex="-1" class="min-w-0 outline-none {mode === 'phrases' ? 'max-lg:hidden' : ''} lg:min-h-0 lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
-					<InsightsPanel day={route.day} />
-				</aside>
-			</main>
-		{/if}
-	</div>
+			</div>
+
+			<aside
+				id="panel-insights"
+				role={wide ? undefined : 'tabpanel'}
+				aria-labelledby={wide ? undefined : 'tab-insights'}
+				class="min-w-0 lg:my-4 lg:min-h-0 lg:overflow-hidden lg:rounded-2xl lg:border lg:border-line-soft lg:bg-surface {mode === 'phrases' ? 'max-lg:hidden' : ''}"
+			>
+				<InsightsPanel day={route.day} />
+			</aside>
+		</main>
+	{/if}
 
 	{#if settingsOpen}
 		<SettingsPanel day={viewDay} onclose={() => (settingsOpen = false)} />

@@ -1,15 +1,270 @@
 @import "tailwindcss";
 
-@theme {
-  --color-bg: #09090b;
-  --color-panel: #121215;
-  --color-line: #27272a;
-  --color-dim: #a1a1aa;
-  --color-accent: #34d399;
+/* Golos Text — interface and transcript; Literata — the written diary entry
+   (summary, quote, archive answer). Both are self-hosted: the dashboard must
+   work with no internet. */
+@font-face {
+  font-family: "Golos Text";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./lib/assets/fonts/golos-text-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Golos Text";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("./lib/assets/fonts/golos-text-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./lib/assets/fonts/literata-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Literata";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./lib/assets/fonts/literata-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./lib/assets/fonts/literata-italic-cyrillic.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Literata";
+  font-style: italic;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("./lib/assets/fonts/literata-italic-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-html { color-scheme: dark; }
-body { background: var(--color-bg); color: #e4e4e7; -webkit-font-smoothing: antialiased; }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 8px; }
-::-webkit-scrollbar-track { background: transparent; }
+@theme {
+  --font-sans: "Golos Text", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Literata", Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+
+  /* night: the page. surface: panels, sheets, the modal. raised: controls and hover. */
+  --color-night: #070a0e;
+  --color-surface: #0c1116;
+  --color-raised: #141b22;
+  --color-line: #232d36;
+  --color-line-soft: #171f26;
+
+  /* warm paper ink on the night, four steps */
+  --color-paper: #f2ecdd;
+  --color-paper-2: #d3ccbc;
+  --color-muted: #a39d8d;
+  --color-faint: #857f71;
+
+  /* ember: live recording, the current selection. sage: my voice, confirm.
+     amber: attention. rose: error text. */
+  --color-ember: #e2674c;
+  --color-sage: #a9bb95;
+  --color-sage-hi: #dcebc8;
+  --color-amber: #d9a441;
+  --color-rose: #e89886;
+}
+
+/* base layer on purpose: component and utility classes must be able to override it */
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--color-night);
+    color: var(--color-paper);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    caret-color: var(--color-sage);
+  }
+  ::selection { background: rgba(226, 103, 76, 0.35); color: #fff8ea; }
+
+  /* one focus ring for the whole product */
+  :focus-visible { outline: 2px solid var(--color-sage); outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offset: 0; }
+
+  /* quiet scrollbars that belong to the palette */
+  * { scrollbar-width: thin; scrollbar-color: #2b3741 transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #2b3741; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a4854; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+}
+
+@layer components {
+  /* ---- buttons: one shape, four voices */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 36px;
+    padding: 0 0.8rem;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+  }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn-sm { min-height: 30px; padding: 0 0.6rem; font-size: 12px; border-radius: 8px; }
+  .btn-primary { background: #8fa67b; color: #0b0f13; }
+  .btn-primary:not(:disabled):hover { background: #a9bb95; }
+  .btn-outline { border-color: var(--color-line); color: var(--color-paper-2); }
+  .btn-outline:not(:disabled):hover { border-color: rgba(169, 187, 149, 0.55); color: var(--color-paper); background: rgba(169, 187, 149, 0.06); }
+  .btn-sage { border-color: rgba(169, 187, 149, 0.5); color: var(--color-sage-hi); }
+  .btn-sage:not(:disabled):hover { background: rgba(169, 187, 149, 0.12); }
+  .btn-ghost { color: var(--color-muted); }
+  .btn-ghost:not(:disabled):hover { color: var(--color-paper); background: var(--color-raised); }
+  .btn-danger { border-color: rgba(232, 152, 134, 0.4); color: var(--color-rose); }
+  .btn-danger:not(:disabled):hover { background: rgba(232, 152, 134, 0.1); }
+
+  .icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    color: var(--color-muted);
+    transition: background-color 0.15s, color 0.15s, opacity 0.15s;
+  }
+  .icon-btn:not(:disabled):hover { color: var(--color-paper); background: var(--color-raised); }
+  .icon-btn:disabled { opacity: 0.3; cursor: default; }
+  .icon-btn-sm { width: 30px; height: 30px; border-radius: 8px; }
+
+  /* pill toggle: period filters, versions, "скрытые" */
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 30px;
+    padding: 0 0.7rem;
+    border: 1px solid var(--color-line);
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--color-muted);
+    white-space: nowrap;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .chip:not(:disabled):hover { color: var(--color-paper); border-color: #33404b; }
+  .chip[aria-pressed="true"], .chip[aria-selected="true"] {
+    border-color: rgba(169, 187, 149, 0.6);
+    background: rgba(169, 187, 149, 0.14);
+    color: var(--color-sage-hi);
+  }
+
+  /* text inputs, textareas, selects */
+  .field {
+    display: block;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 0.75rem;
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    background: var(--color-night);
+    color: var(--color-paper);
+    font-size: 14px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  textarea.field { padding: 0.55rem 0.75rem; line-height: 1.6; }
+  .field::placeholder { color: var(--color-faint); }
+  .field:hover { border-color: #33404b; }
+  .field:focus, .field:focus-visible {
+    outline: none;
+    border-color: var(--color-sage);
+    box-shadow: 0 0 0 3px rgba(169, 187, 149, 0.18);
+  }
+
+  .link {
+    color: var(--color-ember);
+    text-decoration: underline;
+    text-decoration-color: rgba(226, 103, 76, 0.45);
+    text-underline-offset: 4px;
+    transition: color 0.15s;
+  }
+  .link:hover { color: #f08b73; }
+
+  /* inline messages */
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.55rem 0.8rem;
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--color-paper-2);
+  }
+  .notice-error { border-color: rgba(226, 103, 76, 0.35); background: rgba(226, 103, 76, 0.08); color: var(--color-rose); }
+  .notice-warn { border-color: rgba(217, 164, 65, 0.3); background: rgba(217, 164, 65, 0.07); }
+
+  /* a list where each item hangs on a small dot */
+  .dots > li { position: relative; padding-left: 0.95rem; }
+  .dots > li::before {
+    content: "";
+    position: absolute;
+    left: 0.1rem;
+    top: 0.62em;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #46535f;
+  }
+
+  .skeleton { border-radius: 4px; background: var(--color-raised); animation: skeleton 1.4s ease-in-out infinite; }
+
+  /* phone: fingers need more than a cursor does, and 16px inputs stop iOS zoom */
+  @media (max-width: 639.98px) {
+    .btn { min-height: 44px; padding: 0 1rem; font-size: 14px; }
+    .btn-sm { min-height: 40px; padding: 0 0.8rem; font-size: 13px; }
+    .icon-btn { width: 40px; height: 44px; }
+    .icon-btn-sm { width: 40px; height: 40px; }
+    .chip { min-height: 40px; padding: 0 0.9rem; font-size: 13px; }
+    .field { min-height: 44px; font-size: 16px; }
+  }
+}
+
+@keyframes skeleton { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-8px) scale(0.96); } to { opacity: 1; transform: none; } }
+
+.anim-pop { animation: pop-in 0.14s cubic-bezier(0.16, 1, 0.3, 1); }
+.anim-fade { animation: fade-in 0.18s ease-out; }
+.anim-drop { animation: drop-in 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
+@media (max-width: 639.98px) {
+  .anim-pop { animation: sheet-in 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .anim-pop, .anim-fade, .anim-drop, .skeleton { animation: none; }
+  * { scroll-behavior: auto !important; }
+}

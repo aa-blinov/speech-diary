@@ -58,7 +58,7 @@
 	}
 </script>
 
-<Popover bind:open align="right" panelClass="w-[min(340px,calc(100vw-2rem))]">
+<Popover bind:open align="right" panelClass="sm:w-[360px]">
 	{#snippet trigger({ toggle: toggleOpen })}
 		<button
 			type="button"
@@ -69,11 +69,11 @@
 			aria-expanded={open}
 			aria-label="Задачи за все дни"
 			title="Задачи за все дни"
-			class="relative grid size-9 place-items-center rounded text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:size-10"
+			class="icon-btn relative"
 		>
-			<ListChecks size={17} aria-hidden="true" />
+			<ListChecks size={18} aria-hidden="true" />
 			{#if openCount > 0}
-				<span class="absolute right-0.5 top-0.5 grid min-w-4 place-items-center rounded-full bg-[#e2674c] px-1 text-[9px] font-medium leading-4 tabular-nums text-[#070a0e]">
+				<span class="absolute right-0 top-0.5 grid min-w-[17px] place-items-center rounded-full bg-ember px-1 text-[10px] font-semibold leading-[17px] tabular-nums text-night ring-2 ring-night max-sm:top-1.5">
 					{openCount > 99 ? '99+' : openCount}
 				</span>
 			{/if}
@@ -81,22 +81,23 @@
 	{/snippet}
 	{#snippet children()}
 		<div class="flex items-center gap-2">
-			<span class="text-[12px] text-[#f2ecdd]">Задачи за все дни</span>
-			{#if loading}<LoaderCircle size={13} class="animate-spin text-[#a49e8e]" aria-hidden="true" />{/if}
+			<span class="text-[14px] font-medium text-paper">Задачи за все дни</span>
+			{#if openCount > 0}<span class="text-[12px] tabular-nums text-faint">{openCount}</span>{/if}
+			{#if loading}<LoaderCircle size={14} class="animate-spin text-muted" aria-hidden="true" />{/if}
 		</div>
 		{#if err}
-			<p class="mt-2 text-[12px] text-[#e08a78]">
-				{err} <button onclick={loadTasks} class="underline underline-offset-2">Повторить</button>
+			<p class="mt-2.5 text-[13px] text-rose">
+				{err} <button onclick={loadTasks} class="link">Повторить</button>
 			</p>
 		{:else if loaded && tasks.length === 0}
-			<p class="mt-2 text-[12px] leading-relaxed text-[#a49e8e]">Задач пока нет. Они появляются из собранных итогов дня.</p>
+			<p class="mt-2.5 text-[13px] leading-relaxed text-muted">Задач пока нет. Они появляются из собранных итогов дня.</p>
 		{:else}
 			{#if loaded && openTasks.length === 0}
-				<p class="mt-2 text-[12px] text-[#a49e8e]">Открытых задач нет.</p>
+				<p class="mt-2.5 text-[13px] text-muted">Открытых задач нет.</p>
 			{:else}
-				<ul class="mt-2 space-y-0.5">
+				<ul class="-mx-1.5 mt-2 sm:max-h-[min(56vh,460px)] sm:overflow-y-auto sm:overscroll-contain">
 					{#each openTasks as t (t.key)}
-						<li class="flex items-start gap-2.5 py-1">
+						<li>
 							<button
 								type="button"
 								onclick={() => toggle(t)}
@@ -104,37 +105,35 @@
 								role="checkbox"
 								aria-checked="false"
 								aria-label="Отметить «{t.text}» выполненной"
-								class="relative mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-[3px] border border-[#3a464f] bg-transparent text-transparent transition hover:border-[#a9bb95] disabled:opacity-50 max-sm:size-5"
+								class="group flex w-full items-start gap-3 rounded-lg px-1.5 py-2 text-left transition-colors hover:bg-raised disabled:opacity-60 sm:py-1.5"
 							>
-								{#if busyKey === t.key}
-									<LoaderCircle size={11} class="animate-spin text-[#a9bb95]" aria-hidden="true" />
-								{:else}
-									<Check size={12} strokeWidth={3} aria-hidden="true" />
-								{/if}
-							</button>
-							<span class="min-w-0 flex-1 text-[12px] leading-snug text-[#f2ecdd]">
-								{t.text}
-								<span class="mt-0.5 block text-[10px] text-[#8a8576]">
-									{t.dates.map((d) => fmtDay(d).split(',')[0]).join(', ')}
+								<span class="mt-0.5 inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border border-[#46535f] text-transparent transition-colors group-hover:border-sage group-hover:text-sage/60">
+									{#if busyKey === t.key}
+										<LoaderCircle size={12} class="animate-spin text-sage" aria-hidden="true" />
+									{:else}
+										<Check size={13} strokeWidth={3} aria-hidden="true" />
+									{/if}
 								</span>
-							</span>
+								<span class="min-w-0 flex-1 text-[13.5px] leading-snug text-paper">
+									{t.text}
+									<span class="mt-0.5 block text-[11.5px] text-faint">
+										{t.dates.map((d) => fmtDay(d).split(',')[0]).join(', ')}
+									</span>
+								</span>
+							</button>
 						</li>
 					{/each}
 				</ul>
 			{/if}
 
 			{#if doneTasks.length > 0}
-				<button
-					type="button"
-					onclick={() => (showDone = !showDone)}
-					class="mt-2 inline-flex min-h-8 items-center text-[11px] text-[#a49e8e] transition hover:text-[#f2ecdd] max-sm:min-h-10"
-				>
+				<button type="button" onclick={() => (showDone = !showDone)} aria-expanded={showDone} class="btn btn-sm btn-ghost -ml-2 mt-1.5">
 					{showDone ? 'Скрыть выполненные' : 'Показать выполненные'} ({doneTasks.length})
 				</button>
 				{#if showDone}
-					<ul class="mt-1 space-y-0.5">
+					<ul class="-mx-1.5 mt-1 sm:max-h-[30vh] sm:overflow-y-auto sm:overscroll-contain">
 						{#each doneTasks as t (t.key)}
-							<li class="flex items-start gap-2.5 py-1">
+							<li>
 								<button
 									type="button"
 									onclick={() => toggle(t)}
@@ -142,11 +141,13 @@
 									role="checkbox"
 									aria-checked="true"
 									aria-label="Вернуть «{t.text}» в открытые"
-									class="relative mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-[3px] border border-[#a9bb95] bg-[#a9bb95] text-[#070a0e] disabled:opacity-50 max-sm:size-5"
+									class="flex w-full items-start gap-3 rounded-lg px-1.5 py-2 text-left transition-colors hover:bg-raised disabled:opacity-60 sm:py-1.5"
 								>
-									<Check size={12} strokeWidth={3} aria-hidden="true" />
+									<span class="mt-0.5 inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border border-sage bg-sage text-night">
+										<Check size={13} strokeWidth={3} aria-hidden="true" />
+									</span>
+									<span class="min-w-0 flex-1 text-[13.5px] leading-snug text-faint line-through">{t.text}</span>
 								</button>
-								<span class="min-w-0 flex-1 text-[12px] leading-snug text-[#8a8576] line-through">{t.text}</span>
 							</li>
 						{/each}
 					</ul>

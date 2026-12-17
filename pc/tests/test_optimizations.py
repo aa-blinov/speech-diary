@@ -148,6 +148,83 @@ class JunkFilterTest(unittest.TestCase):
         self.assertFalse(any("junk" in r for r in rows2))
 
 
+class LlmSettingsTest(unittest.TestCase):
+    def setUp(self):
+        store.delete_setting("llm_key")
+        store.delete_setting("llm_model")
+        store.delete_setting("llm_ranking")
+
+    def tearDown(self):
+        self.setUp()
+
+    def test_token_and_model_settings(self):
+        with mock.patch.object(config, "LLM_KEY", "cfg-key"), \
+             mock.patch.object(config, "LLM_MODELS", ["a", "b", "c"]):
+            self.assertEqual(insights.api_key(), "cfg-key")
+            self.assertEqual(insights.llm_models(), ["a", "b", "c"])
+            st = insights.set_llm_settings(key="saved-key", model="b")
+            self.assertEqual(insights.api_key(), "saved-key")
+            self.assertEqual(st["key_source"], "settings")
+            self.assertTrue(st["key_set"])
+            self.assertEqual(insights.llm_models(), ["b", "a", "c"])
+            self.assertNotIn("saved-key", json.dumps(st))
+            self.assertEqual(insights.ordered_models(["a", "b", "c"])[0], "b")
+            # clearing falls back to config key and default chain
+            st = insights.set_llm_settings(key="", model="")
+            self.assertEqual(insights.api_key(), "cfg-key")
+            self.assertEqual(insights.llm_models(), ["a", "b", "c"])
+            self.assertEqual(st["key_source"], "config")
+            with self.assertRaises(ValueError):
+                insights.set_llm_settings(model="bad model name!")
+
+    def test_check_llm_uses_selected_model_and_validates_json(self):
+        calls = []
+
+        def fake_request(model, *args, **kwargs):
+            calls.append(model)
+            if model == "broken":
+                return {"choices": [{"message": {"content": "not json"}}]}
+            return {"choices": [{"message": {"content": "{\"ok\": true}"}}]}
+
+        with mock.patch.object(insights, "api_key", return_value="tok"), \
+             mock.patch.object(insights, "request", side_effect=fake_request), \
+             mock.patch.object(insights.time, "sleep"):
+            with self.assertRaises(insights.LlmError):
+                insights.check_llm(model="broken")
+            res = insights.check_llm(model="good")
+        self.assertEqual(res["model"], "good")
+        self.assertTrue(res["ok_json"])
+        self.assertEqual(calls, ["broken", "good"])
+
+    def test_fetch_models_parses_and_reports_errors(self):
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({"data": [{"id": "m1"}, {"id": "m2"}, {"id": "m1"}]}).encode()
+
+        with mock.patch.object(insights, "api_key", return_value="tok"), \
+             mock.patch.object(insights.urllib.request, "urlopen", return_value=Resp()):
+            self.assertEqual(insights.fetch_models(), ["m1", "m2"])
+
+        class Err(insights.urllib.error.HTTPError):
+            def __init__(self):
+                super().__init__("http://x", 401, "Unauthorized", {}, None)
+
+            def read(self):
+                return b"bad token"
+
+        with mock.patch.object(insights, "api_key", return_value="tok"), \
+             mock.patch.object(insights.urllib.request, "urlopen", side_effect=Err()):
+            with self.assertRaises(insights.LlmError) as ctx:
+                insights.fetch_models()
+            self.assertEqual(ctx.exception.status, 401)
+
+
 class MyVoiceFilterTest(unittest.TestCase):
     DAY = "2026-11-29"
     FILE = "20261129-100000.opus"
@@ -333,6 +410,26 @@ class AskChainTest(unittest.TestCase):
             text, model = insights.ask([], "key", "ses", ["empty", "good"], [])
         self.assertEqual((text, model), ("yes", "good"))
 
+    def test_bad_answer_falls_through_in_same_round(self):
+        calls = []
+
+        def fake_request(model, *args, **kwargs):
+            calls.append(model)
+            if model == "broken":
+                return {"choices": [{"message": {"content": "not json"}}]}
+            return {"choices": [{"message": {"content": "{\"a\": 1}"}}]}
+
+        log = []
+        with mock.patch.object(insights, "request", side_effect=fake_request), \
+             mock.patch.object(insights.time, "sleep") as slept:
+            text, model = insights.ask([], "key", "ses", ["broken", "good"], log,
+                                       validate=insights.parse_json)
+        self.assertEqual(model, "good")
+        self.assertEqual(insights.parse_json(text), {"a": 1})
+        self.assertEqual(calls, ["broken", "good"])
+        slept.assert_not_called()
+        self.assertIn("bad answer", log[0]["body"])
+
     def test_between_rounds_wait_honours_retry_after(self):
         calls = []
 
@@ -367,6 +464,38 @@ class AskChainTest(unittest.TestCase):
             calls.clear()
             self.assertEqual(insights.ask([], "key", "ses", ["bad", "good"], [])[1], "good")
         self.assertEqual(calls[0], "good")
+
+    def test_deprecated_model_is_not_retried(self):
+        calls = []
+
+        def fake_request(model, *args, **kwargs):
+            calls.append(model)
+            if model == "old":
+                raise insights.LlmError(410, "ModelDeprecated")
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+        with mock.patch.object(insights, "request", side_effect=fake_request), \
+             mock.patch.object(insights.time, "sleep"):
+            text, model = insights.ask([], "key", "ses", ["old", "new"], [])
+        self.assertEqual((text, model), ("ok", "new"))
+        self.assertEqual(calls, ["old", "new"])
+
+    def test_json_mode_rejected_retries_plain(self):
+        calls = []
+
+        def fake_request(model, messages, key, session, timeout, max_tokens=None, json_mode=True):
+            calls.append((model, json_mode))
+            if json_mode:
+                raise insights.LlmError(400, "text.format.type 'json_object' is not supported")
+            return {"choices": [{"message": {"content": "{\"ok\": true}"}}]}
+
+        with mock.patch.object(insights, "request", side_effect=fake_request), \
+             mock.patch.object(insights.time, "sleep"):
+            text, model = insights.ask([], "key", "ses", ["plain"], [],
+                                       validate=insights.parse_json)
+        self.assertEqual(model, "plain")
+        self.assertEqual(insights.parse_json(text), {"ok": True})
+        self.assertEqual(calls, [("plain", True), ("plain", False)])
 
     def test_bad_key_stops_immediately(self):
         calls = []

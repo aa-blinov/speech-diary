@@ -35,30 +35,44 @@
 
 <section aria-label="Результаты поиска">
 	{#if q.trim().length < 2}
-		<p class="py-10 text-center text-[13px] text-[#bcb6a6]">Введите хотя бы два символа. Поиск идёт по всем дням.</p>
+		<p class="py-14 text-center text-[15px] leading-relaxed text-paper-2">Введите хотя бы два символа. Поиск идёт по всем дням.</p>
 	{:else if status === 'error' && hits.length === 0}
-		<p class="py-10 text-center text-[13px] text-[#bcb6a6]">Поиск не ответил. <button onclick={onretry} class="text-[#e2674c] underline underline-offset-4">Повторить</button></p>
-	{:else if status === 'loading' && hits.length === 0}
-		<p class="py-10 text-center text-[13px] text-[#a49e8e]">ищу…</p>
-	{:else if status === 'ok' && hits.length === 0}
-		<p class="py-10 text-center text-[13px] text-[#bcb6a6]">По запросу «{q}» ничего не найдено. Поиск идёт по всем дням.</p>
-	{:else}
-		<div class="border-b border-[#26313a] pb-2 text-[12px] text-[#bcb6a6]">
-			«{q}» · показано <span class="tabular-nums">{hits.length}</span> из <span class="tabular-nums">{total}</span>
+		<div class="py-14 text-center">
+			<p class="text-[15px] text-paper-2">Поиск не ответил.</p>
+			<button onclick={onretry} class="btn btn-outline mt-3">Повторить</button>
 		</div>
+	{:else if status === 'loading' && hits.length === 0}
+		<div aria-busy="true" aria-label="ищу…">
+			<p class="pb-2 text-[13px] text-muted">ищу…</p>
+			{#each [70, 46, 82, 55, 64] as w}
+				<div class="flex items-center gap-4 py-3">
+					<span class="skeleton h-3 w-14 shrink-0"></span>
+					<span class="skeleton h-3" style="width: {w}%"></span>
+				</div>
+			{/each}
+		</div>
+	{:else if status === 'ok' && hits.length === 0}
+		<p class="py-14 text-center text-[15px] leading-relaxed text-paper-2">По запросу «{q}» ничего не найдено. Поиск идёт по всем дням.</p>
+	{:else}
+		<p class="text-[13px] text-muted">
+			<span class="font-medium text-paper">«{q}»</span> · показано <span class="tabular-nums">{hits.length}</span> из <span class="tabular-nums">{total}</span>
+		</p>
 		{#each groups as g (g.date + g.rows[0].t)}
-			<h2 class="sticky top-11 z-10 sm:top-14 border-b border-[#1e272f] bg-[#070a0e] pb-1 pt-4 text-[12px] tabular-nums text-[#a49e8e]">{fmtDay(g.date)} <span class="text-[#8a8576]">· {g.date}</span></h2>
-			<ul class="divide-y divide-[#1e272f]">
+			<h2 class="sticky top-[52px] z-10 mt-3 flex items-baseline gap-2 border-b border-line bg-night pb-1.5 pt-3 text-[14px] font-medium text-paper lg:top-0">
+				{fmtDay(g.date)} <span class="text-[12px] font-normal tabular-nums text-faint">{g.date}</span>
+				<span class="ml-auto text-[12px] font-normal tabular-nums text-faint">{g.rows.length}</span>
+			</h2>
+			<ul>
 				{#each g.rows as h (h.date + h.t + h.text)}
 					<li>
 						<a
 							href={dayHash(h.date, h.t, q.trim())}
 							onclick={onopen}
-							class="flex items-baseline gap-3 py-2.5 transition-colors hover:bg-[#0d1216] sm:gap-4 sm:py-2"
+							class="-mx-2 flex items-baseline gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface sm:py-1.5"
 						>
-							<span class="w-[52px] shrink-0 pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] sm:w-[58px] sm:text-[12px]">{h.t}</span>
-							<span class="min-w-0 max-w-[68ch] flex-1 text-[14px] leading-relaxed text-[#f2ecdd] sm:text-[15px]">
-								{#each splitHits(h.text, q) as part}{#if part.hit}<mark class="rounded-[2px] bg-[#e2674c]/30 text-[#f8f2e6]">{part.s}</mark>{:else}{part.s}{/if}{/each}
+							<span class="w-[60px] shrink-0 text-[12px] tabular-nums text-muted sm:w-[66px]">{h.t}</span>
+							<span class="min-w-0 max-w-[70ch] flex-1 text-[15px] leading-[1.55] text-paper">
+								{#each splitHits(h.text, q) as part}{#if part.hit}<mark class="rounded-[3px] bg-ember/30 text-[#fff8ea] [box-decoration-break:clone]">{part.s}</mark>{:else}{part.s}{/if}{/each}
 							</span>
 						</a>
 					</li>
@@ -66,11 +80,11 @@
 			</ul>
 		{/each}
 		{#if hits.length < total}
-			<div use:inview={{ fn: onmore, key: hits.length }} class="py-3 text-center text-[11px] text-[#a49e8e]">
-				{#if status === 'error'}Не загрузилось. <button onclick={onmore} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
+			<div use:inview={{ fn: onmore, key: hits.length }} class="py-4 text-center text-[12px] text-muted">
+				{#if status === 'error'}Не загрузилось. <button onclick={onmore} class="link">Повторить</button>{:else}загружаю…{/if}
 			</div>
 		{:else}
-			<p class="py-3 text-center text-[11px] text-[#8a8576]">это все совпадения</p>
+			<p class="py-5 text-center text-[12px] text-faint">это все совпадения</p>
 		{/if}
 	{/if}
 </section>

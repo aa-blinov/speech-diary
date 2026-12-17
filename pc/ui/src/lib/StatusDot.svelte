@@ -67,59 +67,63 @@
 	}
 </script>
 
-<Popover bind:open align="right" panelClass="w-[min(340px,calc(100vw-2rem))]">
+<Popover bind:open align="right" panelClass="sm:w-[340px]">
 	{#snippet trigger({ toggle })}
-		<button onclick={toggle} aria-expanded={open} aria-label="Состояние записи: {label}" class="flex h-9 items-center gap-2 px-1.5 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10 max-sm:min-w-10 max-sm:justify-center max-sm:px-2">
-			<span class="size-2 rounded-full {err ? 'bg-[#5b5446] ring-1 ring-[#e2674c]' : live ? 'bg-[#e2674c]' : warn ? 'bg-[#d9a441]' : 'bg-[#5b5446]'}" class:animate-pulse={live && !err}></span>
+		<button
+			onclick={toggle}
+			aria-expanded={open}
+			aria-label="Состояние записи: {label}"
+			class="flex h-9 shrink-0 items-center gap-2 rounded-xl px-2.5 text-[13px] text-paper-2 transition-colors hover:bg-raised hover:text-paper max-sm:h-11 max-sm:w-10 max-sm:justify-center max-sm:px-0 sm:border sm:border-line"
+		>
+			<span class="relative flex size-2.5 items-center justify-center">
+				{#if live && !err}<span class="absolute inline-flex size-full animate-ping rounded-full bg-ember opacity-50 motion-reduce:hidden"></span>{/if}
+				<span class="relative size-2 rounded-full {err ? 'bg-[#5b5446] ring-2 ring-ember/70' : live ? 'bg-ember' : warn ? 'bg-amber' : 'bg-[#6b6558]'}"></span>
+			</span>
 			<span class="hidden sm:inline">{label}</span>
 		</button>
 	{/snippet}
 	{#snippet children()}
-		<div class="flex items-baseline justify-between text-[12px]">
-			<span class="text-[#f2ecdd]">{label}
+		<div class="flex items-center justify-between gap-3">
+			<span class="text-[14px] font-medium text-paper">{label}
 				{#if live && ageNow != null}
-					{@const len = st.phone.chunkLen || 60}
-					<span class="tabular-nums text-[#bcb6a6]">· {ageNow < len + 2 ? `${clock(ageNow)} / ${clock(len)}` : 'новый кусок'}</span>
+					{@const len = st?.phone.chunkLen || 60}
+					<span class="font-normal tabular-nums text-muted">· {ageNow < len + 2 ? `${clock(ageNow)} / ${clock(len)}` : 'новый кусок'}</span>
 				{:else if !live}
-					<span class="tabular-nums text-[#bcb6a6]">· {ago(beat ?? st?.phone.lastAge ?? null)}</span>
+					<span class="font-normal tabular-nums text-muted">· {ago(beat ?? st?.phone.lastAge ?? null)}</span>
 				{/if}
 			</span>
-			<button onclick={onrefresh} aria-label="Обновить" class="grid size-7 place-items-center text-[#bcb6a6] hover:text-[#f2ecdd] max-sm:size-10"><RefreshCw size={14} /></button>
+			<button onclick={onrefresh} aria-label="Обновить" title="Обновить" class="icon-btn icon-btn-sm"><RefreshCw size={15} aria-hidden="true" /></button>
 		</div>
-		{#if err}<p class="mt-1 text-[12px] text-[#e08a78]">{err}</p>{/if}
-		<dl class="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-[#26313a] pt-2 text-[12px]">
-			<dt class="text-[#a49e8e]">синхронизация</dt>
-			<dd class="text-right text-[#f2ecdd]">{st?.phone.synced ? 'есть' : 'нет'}</dd>
-			<dt class="text-[#a49e8e]">очередь</dt>
-			<dd class="text-right tabular-nums text-[#f2ecdd]">{st?.pipeline.pending ?? 0}</dd>
-			<dt class="text-[#a49e8e]">кусков в архиве</dt>
-			<dd class="text-right tabular-nums text-[#f2ecdd]">{st?.phone.chunks ?? 0}</dd>
+		{#if err}<p class="mt-1.5 text-[13px] leading-snug text-rose">{err}</p>{/if}
+		<dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 border-t border-line-soft pt-3 text-[13px]">
+			<dt class="text-muted">синхронизация</dt>
+			<dd class="text-right text-paper">{st?.phone.synced ? 'есть' : 'нет'}</dd>
+			<dt class="text-muted">очередь</dt>
+			<dd class="text-right tabular-nums text-paper">{st?.pipeline.pending ?? 0}</dd>
+			<dt class="text-muted">кусков в архиве</dt>
+			<dd class="text-right tabular-nums text-paper">{st?.phone.chunks ?? 0}</dd>
 			{#if st?.diskFreeGB != null}
-				<dt class="text-[#a49e8e]">свободно на диске</dt>
-				<dd class="text-right tabular-nums text-[#f2ecdd]">{st.diskFreeGB} ГБ</dd>
+				<dt class="text-muted">свободно на диске</dt>
+				<dd class="text-right tabular-nums text-paper">{st.diskFreeGB} ГБ</dd>
 			{/if}
-			<dt class="text-[#a49e8e]">голос</dt>
-			<dd class="text-right {st?.profile ? 'text-[#a9bb95]' : 'text-[#f2ecdd]'}">
+			<dt class="text-muted">голос</dt>
+			<dd class="text-right {st?.profile ? 'text-sage' : 'text-paper'}">
 				{#if st?.rating?.running}считаю {st.rating.done}/{st.rating.total}{:else if st?.profile}профиль есть{:else}профиль не задан{/if}
 			</dd>
-			<dt class="text-[#a49e8e]">watcher</dt>
-			<dd class="text-right {watcherOk ? 'text-[#f2ecdd]' : 'text-[#e08a78]'}">
+			<dt class="text-muted">watcher</dt>
+			<dd class="text-right {watcherOk ? 'text-paper' : 'text-rose'}">
 				{#if watcherAge != null}{watcherOk ? 'ок' : 'молчит'} · {ago(watcherAge)}{:else}—{/if}
 			</dd>
 		</dl>
 		{#if notifyPerm === 'default'}
-			<button
-				type="button"
-				onclick={enableNotifications}
-				class="mt-2 inline-flex min-h-8 w-full items-center justify-center rounded border border-[#26313a] px-2 text-[11px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10"
-			>
+			<button type="button" onclick={enableNotifications} class="btn btn-sm btn-outline mt-3 w-full whitespace-normal">
 				Включить уведомления о потере связи
 			</button>
 		{:else if notifyPerm === 'granted'}
-			<p class="mt-2 text-[11px] text-[#a9bb95]">уведомления о потере связи включены</p>
+			<p class="mt-3 text-[12px] text-sage">уведомления о потере связи включены</p>
 		{/if}
-		<div class="mt-2 border-t border-[#26313a] pt-2 text-[11px] text-[#a49e8e]">журнал обработки</div>
-		<pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[#8a8576]">{(st?.pipeline.tail ?? []).join('\n') || 'пусто'}</pre>
-		<p class="mt-2 text-[11px] text-[#a49e8e]">звук и текст остаются на твоих устройствах</p>
+		<div class="mt-3 border-t border-line-soft pt-3 text-[12px] font-medium text-muted">журнал обработки</div>
+		<pre class="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-night px-2.5 py-2 font-mono text-[11px] leading-relaxed text-muted">{(st?.pipeline.tail ?? []).join('\n') || 'пусто'}</pre>
+		<p class="mt-3 text-[12px] text-faint">звук и текст остаются на твоих устройствах</p>
 	{/snippet}
 </Popover>

@@ -14,20 +14,42 @@
 	}
 </script>
 
-<div class="flex shrink-0 items-center">
-	<button onclick={() => onpick(addDays(day, -1))} aria-label="Предыдущий день" class="grid size-9 place-items-center text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:size-10"><ChevronLeft size={18} /></button>
-	<Popover bind:open>
-		{#snippet trigger({ toggle })}
-			<button onclick={toggle} aria-expanded={open} aria-label="Выбрать день" class="h-9 whitespace-nowrap px-1 text-[14px] tabular-nums text-[#f2ecdd] transition hover:text-white max-sm:h-10">
-				{fmtDay(day)}
-			</button>
-		{/snippet}
-		{#snippet children({ close })}
-			<Calendar {day} {today} onpick={(d) => pick(d, close)} />
-		{/snippet}
-	</Popover>
-	<button onclick={() => onpick(addDays(day, 1))} disabled={day >= today} aria-label="Следующий день" class="grid size-9 place-items-center text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:opacity-30 max-sm:size-10"><ChevronRight size={18} /></button>
+<div class="flex min-w-0 items-center gap-1.5 sm:shrink-0">
+	<!-- one stepper: ‹ date › reads as a single control -->
+	<div class="flex h-10 min-w-0 items-stretch rounded-xl border border-line bg-surface sm:h-9">
+		<button
+			onclick={() => onpick(addDays(day, -1))}
+			aria-label="Предыдущий день"
+			class="grid w-8 shrink-0 place-items-center rounded-l-[11px] text-muted transition-colors hover:bg-raised hover:text-paper"
+		>
+			<ChevronLeft size={17} aria-hidden="true" />
+		</button>
+		<Popover bind:open rootClass="flex min-w-0">
+			{#snippet trigger({ toggle })}
+				<button
+					onclick={toggle}
+					aria-expanded={open}
+					aria-label="Выбрать день"
+					title="Выбрать день"
+					class="min-w-0 truncate whitespace-nowrap border-x border-line px-2 text-[14px] font-medium tabular-nums text-paper transition-colors hover:bg-raised sm:px-3"
+				>
+					{fmtDay(day)}
+				</button>
+			{/snippet}
+			{#snippet children({ close })}
+				<Calendar {day} {today} onpick={(d) => pick(d, close)} />
+			{/snippet}
+		</Popover>
+		<button
+			onclick={() => onpick(addDays(day, 1))}
+			disabled={day >= today}
+			aria-label="Следующий день"
+			class="grid w-8 shrink-0 place-items-center rounded-r-[11px] text-muted transition-colors hover:bg-raised hover:text-paper disabled:pointer-events-none disabled:opacity-30"
+		>
+			<ChevronRight size={17} aria-hidden="true" />
+		</button>
+	</div>
 	{#if !isToday}
-		<button onclick={() => onpick(today)} class="ml-1 hidden h-9 px-2 text-[12px] text-[#e2674c] transition hover:text-[#f08b73] sm:block">сегодня</button>
+		<button onclick={() => onpick(today)} class="btn btn-sm hidden text-ember hover:bg-ember/10 sm:inline-flex">сегодня</button>
 	{/if}
 </div>

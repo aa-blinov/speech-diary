@@ -12,6 +12,7 @@
 		Pause,
 		Pencil,
 		Play,
+		SlidersHorizontal,
 		UserRoundCheck,
 		UserRoundX,
 		X
@@ -86,6 +87,8 @@
 	const earlier = $derived([...dates].reverse().find((d) => d < day) ?? null);
 	// audio chunks are rotated daily: only today's phrases can be played
 	const canPlay = $derived(!!today && day === today);
+	// the server's suggested threshold, offered only while it differs from the current one
+	const advice = $derived(st?.threshold != null && Math.abs(st.threshold - thr) > 0.001 ? Number(st.threshold) : null);
 
 	async function fetchPage(params: Record<string, string>) {
 		const p = new URLSearchParams({ date: day, tz: String(tzMin()), ...params });
@@ -161,8 +164,15 @@
 		feedErr = '';
 		tick().then(() => {
 			const el = document.getElementById('edit-' + k) as HTMLTextAreaElement | null;
+			if (el) fitHeight(el);
 			el?.focus();
 		});
+	}
+
+	/** The edit box grows with its text, so a long phrase is never cut to two lines. */
+	function fitHeight(el: HTMLTextAreaElement) {
+		el.style.height = 'auto';
+		el.style.height = Math.min(el.scrollHeight + 2, 320) + 'px';
 	}
 
 	async function saveEdit(x: Item) {
@@ -248,6 +258,9 @@
 				start = 0;
 				// the highlight is an index: rows pushed down must keep their mark
 				if (focusKey != null) focusKey += fresh.length;
+				// same for the row being edited or played: it must not jump to a neighbour
+				if (editingKey != null) editingKey += fresh.length;
+				if (playingKey != null) playingKey += fresh.length;
 				await tick();
 				// keep the reader on the same phrase, unless they are at the very top
 				if (!atTop) el.scrollTop += el.scrollHeight - before;
@@ -382,290 +395,374 @@
 	});
 </script>
 
-<div bind:this={rootEl} class="lg:h-full lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
-	<div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-[#26313a] py-2.5">
-		<label class="flex cursor-pointer items-center gap-2 text-[12px] text-[#bcb6a6] max-sm:min-h-10">
+<div class="lg:flex lg:min-h-0 lg:flex-1 lg:flex-col">
+	<div class="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-line py-2 sm:gap-x-5 lg:shrink-0">
+		<label class="flex cursor-pointer items-center gap-2.5 text-[13px] text-paper-2 max-sm:min-h-11">
 			<Switch.Root
 				bind:checked={onlyMe}
-				class="relative h-5 w-9 shrink-0 rounded-full border border-[#2a343d] bg-[#131a20] transition-colors data-[state=checked]:border-[#a9bb95]/60 data-[state=checked]:bg-[#a9bb95]/30"
+				class="relative h-[22px] w-10 shrink-0 rounded-full border border-[#33404b] bg-raised transition-colors data-[state=checked]:border-sage/60 data-[state=checked]:bg-sage/30"
 			>
-				<Switch.Thumb class="block size-3.5 translate-x-[3px] rounded-full bg-[#5b5446] transition-transform data-[state=checked]:translate-x-[21px] data-[state=checked]:bg-[#cfe0b8]" />
+				<Switch.Thumb class="block size-4 translate-x-[3px] rounded-full bg-[#6b6558] transition-transform data-[state=checked]:translate-x-[19px] data-[state=checked]:bg-sage-hi" />
 			</Switch.Root>
 			только мой голос
 		</label>
-		<label class="flex items-center gap-2 text-[12px] text-[#bcb6a6] max-sm:min-h-10">
+		<label class="hidden items-center gap-2 text-[13px] text-muted xl:flex">
 			порог
-			<input type="range" min="0.2" max="0.9" step="0.01" bind:value={thr} class="h-10 w-28 cursor-pointer accent-[#a9bb95] sm:h-6 sm:w-24" aria-label="Порог похожести голоса" />
-			<span class="w-8 font-mono tabular-nums">{thr.toFixed(2)}</span>
+			<input type="range" min="0.2" max="0.9" step="0.01" bind:value={thr} class="h-6 w-24 cursor-pointer accent-sage" aria-label="Порог похожести голоса" />
+			<span class="w-8 tabular-nums text-paper-2">{thr.toFixed(2)}</span>
 		</label>
-		{#if st?.threshold != null && Math.abs((st.threshold ?? 0) - thr) > 0.001}
-			<button
-				onclick={() => (thr = Number(st?.threshold ?? thr))}
-				title="Порог между самой тихой твоей фразой и самым громким чужим голосом"
-				class="rounded border border-[#26313a] px-1.5 py-0.5 text-[11px] text-[#a49e8e] transition hover:border-[#a9bb95]/50 hover:text-[#f2ecdd] max-sm:min-h-10 max-sm:px-2.5"
-			>
-				совет {(st.threshold ?? 0).toFixed(2)}
+		{#if advice != null}
+			<button onclick={() => (thr = advice)} title="Порог между самой тихой твоей фразой и самым громким чужим голосом" class="chip max-xl:hidden">
+				совет {advice.toFixed(2)}
 			</button>
 		{/if}
-		<button
-			type="button"
-			onclick={toggleHidden}
-			aria-pressed={showHidden}
-			title={showHidden ? 'Скрыть скрытые фразы' : 'Показать скрытые фразы'}
-			class="inline-flex items-center gap-1.5 rounded border px-1.5 py-0.5 text-[11px] transition max-sm:min-h-10 max-sm:px-2.5 {showHidden ? 'border-[#a9bb95]/60 bg-[#a9bb95]/15 text-[#dcebc8]' : 'border-[#26313a] text-[#a49e8e] hover:text-[#f2ecdd]'}"
-		>
-			{#if showHidden}<Eye size={13} aria-hidden="true" />{:else}<EyeOff size={13} aria-hidden="true" />{/if}
-			скрытые
-		</button>
-		<Popover align="right" panelClass="w-[min(360px,calc(100vw-2rem))]">
-			{#snippet trigger({ toggle })}
-				<button
-					onclick={toggle}
-					aria-label="Как работает определение голоса"
-					class="flex items-center gap-1.5 text-[11px] sm:ml-auto max-sm:min-h-10 {st?.profile ? 'text-[#a9bb95]' : 'text-[#bcb6a6]'} transition hover:text-[#f2ecdd]"
-				>
-					{#if st?.rating?.running}
-						<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
-						считаю близость {st.rating.done}/{st.rating.total}
-					{:else}
-						<Info size={14} aria-hidden="true" />
-						{#if st?.profile}
-							профиль голоса есть
+		<div class="ml-auto flex items-center gap-1.5 sm:gap-2">
+			<button
+				type="button"
+				onclick={toggleHidden}
+				aria-pressed={showHidden}
+				aria-label={showHidden ? 'Скрыть скрытые фразы' : 'Показать скрытые фразы'}
+				title={showHidden ? 'Скрыть скрытые фразы' : 'Показать скрытые фразы'}
+				class="chip max-sm:w-10 max-sm:justify-center max-sm:px-0"
+			>
+				{#if showHidden}<Eye size={14} aria-hidden="true" />{:else}<EyeOff size={14} aria-hidden="true" />{/if}
+				<span class="max-sm:sr-only">скрытые</span>
+			</button>
+			<Popover align="right" panelClass="sm:w-[380px]">
+				{#snippet trigger({ toggle })}
+					<button
+						onclick={toggle}
+						aria-label="Как работает определение голоса"
+						class="chip max-sm:px-3 {st?.profile ? 'text-sage' : ''}"
+					>
+						{#if st?.rating?.running}
+							<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
+							считаю близость {st.rating.done}/{st.rating.total}
 						{:else}
-							профиль не задан
+							<SlidersHorizontal size={14} class="xl:hidden" aria-hidden="true" />
+							<Info size={14} class="max-xl:hidden" aria-hidden="true" />
+							<span class="tabular-nums xl:hidden">порог {thr.toFixed(2)}</span>
+							<span class="max-xl:hidden">
+								{#if st?.profile}
+									профиль голоса есть
+								{:else}
+									профиль не задан
+								{/if}
+							</span>
 						{/if}
-					{/if}
-				</button>
-			{/snippet}
-			{#snippet children()}
-				<div class="space-y-2 text-[12px] leading-relaxed text-[#e7dfcf]">
-					<p>
-						Каждая фраза превращается в вектор голоса (модель CAM++, 192 числа). Профиль —
-						среднее векторов, которые ты отметил <b>«это я»</b>. Оценка строки — косинус между
-						фразой и профилем: 0 — совсем другой голос, 1 — тот же.
-					</p>
-					<p>
-						<b>«не я»</b> не попадает в профиль. Оно только показывает, где заканчивается чужой
-						голос, и из этого считается кнопка <b>«совет»</b> — порог между самой тихой твоей
-						фразой и самым громким чужим голосом.
-					</p>
-					<p class="text-[#a49e8e]">
-						Как настроить: отметь 2–3 своих фразы длиннее двух секунд и 1–2 чужих (телевизор,
-						собеседник), затем нажми «совет» и включи «только мой голос». Отметка остаётся
-						на строке; повторное нажатие на ту же кнопку снимает её, нажатие на другую —
-						меняет на противоположную.
-					</p>
-					<ul class="list-disc space-y-1 pl-4 text-[#a49e8e]">
-						<li>фразы короче 0,5 с не оцениваются — «да», «угу» останутся без цифры;</li>
-						<li>музыка и несколько голосов сразу дают мусорный вектор;</li>
-						<li>профиль один: двух человек в комнате он не разделит;</li>
-						<li>вектор хранится локально в <code>voice_profile.npy</code>, речь из него не восстановить.</li>
-					</ul>
-				</div>
-			{/snippet}
-		</Popover>
+					</button>
+				{/snippet}
+				{#snippet children()}
+					<!-- below the widest layout the threshold lives here instead of the toolbar -->
+					<div class="mb-4 border-b border-line-soft pb-4 xl:hidden">
+						<div class="flex items-baseline justify-between text-[14px]">
+							<span class="font-medium text-paper">Порог похожести голоса</span>
+							<span class="tabular-nums text-paper-2">{thr.toFixed(2)}</span>
+						</div>
+						<input type="range" min="0.2" max="0.9" step="0.01" bind:value={thr} class="mt-2 h-11 w-full cursor-pointer accent-sage sm:h-8" aria-label="Порог похожести голоса" />
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<span class="text-[13px] {st?.profile ? 'text-sage' : 'text-muted'}">
+								{#if st?.profile}профиль голоса есть{:else}профиль не задан{/if}
+							</span>
+							{#if advice != null}
+								<button onclick={() => (thr = advice)} class="chip">совет {advice.toFixed(2)}</button>
+							{/if}
+						</div>
+					</div>
+					<div class="space-y-2.5 text-[13px] leading-relaxed text-paper-2">
+						<p>
+							Каждая фраза превращается в вектор голоса (модель CAM++, 192 числа). Профиль —
+							среднее векторов, которые ты отметил <b class="font-semibold text-paper">«это я»</b>. Оценка строки — косинус между
+							фразой и профилем: 0 — совсем другой голос, 1 — тот же.
+						</p>
+						<p>
+							<b class="font-semibold text-paper">«не я»</b> не попадает в профиль. Оно только показывает, где заканчивается чужой
+							голос, и из этого считается кнопка <b class="font-semibold text-paper">«совет»</b> — порог между самой тихой твоей
+							фразой и самым громким чужим голосом.
+						</p>
+						<p class="text-muted">
+							Как настроить: отметь 2–3 своих фразы длиннее двух секунд и 1–2 чужих (телевизор,
+							собеседник), затем нажми «совет» и включи «только мой голос». Отметка остаётся
+							на строке; повторное нажатие на ту же кнопку снимает её, нажатие на другую —
+							меняет на противоположную.
+						</p>
+						<ul class="dots space-y-1 text-muted">
+							<li>фразы короче 0,5 с не оцениваются — «да», «угу» останутся без цифры;</li>
+							<li>музыка и несколько голосов сразу дают мусорный вектор;</li>
+							<li>профиль один: двух человек в комнате он не разделит;</li>
+							<li>вектор хранится локально в <code class="rounded bg-raised px-1 py-0.5 font-mono text-[12px] text-paper-2">voice_profile.npy</code>, речь из него не восстановить.</li>
+						</ul>
+					</div>
+				{/snippet}
+			</Popover>
+		</div>
 	</div>
 
 	{#if feedErr}
-		<div role="alert" class="flex items-center gap-3 border-b border-[#e2674c]/30 bg-[#e2674c]/10 px-2 py-2 text-[12px] text-[#e08a78]">
+		<div role="alert" class="notice notice-error mt-2 lg:shrink-0">
 			<span class="min-w-0 flex-1">{feedErr}</span>
-			<button onclick={() => (feedErr = '')} aria-label="Скрыть сообщение" class="inline-flex size-8 shrink-0 items-center justify-center text-[#f2ecdd] max-sm:size-10"><X size={15} aria-hidden="true" /></button>
+			<button onclick={() => (feedErr = '')} aria-label="Скрыть сообщение" class="icon-btn icon-btn-sm -my-1 -mr-1.5 text-rose"><X size={15} aria-hidden="true" /></button>
 		</div>
 	{/if}
 
-	{#if pendingNew}
-		<div class="sticky top-11 z-10 sm:top-14 flex justify-center py-1.5">
-			<button onclick={reload} class="inline-flex items-center gap-1.5 border border-[#e2674c]/60 bg-[#070a0e] px-3 py-1 text-[12px] text-[#e2674c] transition hover:bg-[#e2674c]/10 max-sm:min-h-10 max-sm:px-4">
-				новые фразы <ArrowUp size={13} aria-hidden="true" />
-			</button>
-		</div>
-	{/if}
-
-	{#if status === 'loading'}
-		<ul class="divide-y divide-[#1e272f]" aria-busy="true">
-			{#each Array(6) as _}
-				<li class="flex items-center gap-4 py-3"><span class="h-3 w-12 bg-[#131a20]"></span><span class="h-3 flex-1 max-w-[60ch] bg-[#131a20]"></span></li>
-			{/each}
-		</ul>
-	{:else if status === 'error'}
-		<p class="py-10 text-center text-[13px] text-[#bcb6a6]">Не удалось загрузить день. <button onclick={() => init()} class="text-[#e2674c] underline underline-offset-4">Повторить</button></p>
-	{:else}
-		{#if start > 0}
-			<div use:inview={{ fn: loadUp, key: start }} class="py-2 text-center text-[11px] text-[#a49e8e]">
-				{#if moreErr}Не загрузилось. <button onclick={loadUp} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
+	<div bind:this={rootEl} id="feed-col" tabindex="-1" class="outline-none lg:-ml-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pl-2 lg:pr-2">
+		{#if pendingNew}
+			<!-- zero-height sticky slot: the pill floats over the list and never shifts it -->
+			<div class="pointer-events-none sticky z-10 flex h-0 justify-center lg:top-0 {q ? 'top-[158px]' : 'top-[109px]'}">
+				<button
+					onclick={reload}
+					class="anim-drop pointer-events-auto mt-2 inline-flex h-9 items-center gap-1.5 rounded-full bg-ember px-4 text-[13px] font-medium text-night shadow-[0_10px_26px_-6px_rgba(0,0,0,0.85)] transition-colors hover:bg-[#ee7a60] max-sm:h-11 max-sm:px-5 max-sm:text-[14px]"
+				>
+					новые фразы <ArrowUp size={14} strokeWidth={2.4} aria-hidden="true" />
+				</button>
 			</div>
 		{/if}
 
-		{#if shown.length === 0 && end >= total && start === 0}
-			{#if items.length === 0}
-				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">
-					В этот день речи нет.
-					{#if earlier}Ближайший день с речью: <button onclick={() => ongoday(earlier)} class="text-[#e2674c] underline underline-offset-4">{fmtDay(earlier)} ›</button>{/if}
-				</p>
-			{:else if onlyMe}
-				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">
-					Ни одной фразы с оценкой ≥ {thr.toFixed(2).replace('.', ',')}. <button onclick={() => (onlyMe = false)} class="text-[#e2674c] underline underline-offset-4">Показать все ({total})</button>
-				</p>
-			{:else}
-				<p class="py-10 text-center text-[13px] text-[#bcb6a6]">В этот день нет разборчивых фраз.</p>
-			{/if}
-		{:else}
-			<ul class="divide-y divide-[#1e272f]">
-				{#each shown as { x, k } (k)}
-					{@const me = x.sim !== null && x.sim >= thr}
-					<li
-						id="r-{k}"
-						class="flex items-start gap-2 py-2.5 transition-colors hover:bg-[#0d1216] sm:items-baseline sm:gap-4 sm:py-2 {focusKey === k ? 'bg-[#e2674c]/[0.07] shadow-[inset_2px_0_0_#e2674c]' : x.hidden ? '' : me ? 'bg-[#a9bb95]/[0.04]' : ''}"
-					>
-						{#if canPlay}
-							<button
-								type="button"
-								onclick={() => play(x, k)}
-								disabled={x.a == null}
-								aria-label={playingKey === k ? 'Остановить фразу' : 'Прослушать фразу'}
-								title="Прослушать фразу"
-								class="flex shrink-0 items-center gap-1 rounded pl-1 font-mono text-[11px] tabular-nums text-[#bcb6a6] transition hover:text-[#f2ecdd] disabled:cursor-default disabled:opacity-40 sm:w-[74px] sm:text-[12px] max-sm:min-h-7 {playingKey === k ? 'text-[#e2674c]' : ''}"
-							>
-								{#if playingKey === k}
-									<Pause size={11} aria-hidden="true" />
-								{:else}
-									<Play size={11} aria-hidden="true" />
-								{/if}
-								<span>{x.t}</span>
-							</button>
-						{:else}
-							<span
-								class="flex shrink-0 items-center pl-1 font-mono text-[11px] tabular-nums text-[#8a8576] sm:w-[74px] sm:text-[12px] max-sm:min-h-7"
-								title="Звук доступен только за сегодня"
-							>
-								<span>{x.t}</span>
-							</span>
-						{/if}
-
-						{#if editingKey === k}
-							<div class="min-w-0 flex-1">
-								<textarea
-									id="edit-{k}"
-									bind:value={editText}
-									rows="2"
-									maxlength="2000"
-									aria-label="Текст фразы"
-									class="block w-full rounded-lg border border-[#a9bb95]/60 bg-[#070a0e] px-2.5 py-1.5 text-[14px] leading-relaxed text-[#f2ecdd] focus:outline-none"
-								></textarea>
-								<div class="mt-1.5 flex flex-wrap items-center gap-2">
-									<button
-										type="button"
-										onclick={() => saveEdit(x)}
-										disabled={editBusy || !editText.trim()}
-										class="inline-flex min-h-8 items-center gap-1 rounded-md bg-[#a9bb95] px-2.5 text-[12px] font-medium text-[#0b0f13] transition hover:bg-[#bccfa8] disabled:opacity-50 max-sm:min-h-10"
-									>
-										{#if editBusy}<LoaderCircle size={13} class="animate-spin" aria-hidden="true" />{:else}<Check size={13} aria-hidden="true" />{/if}
-										Сохранить
-									</button>
-									<button
-										type="button"
-										onclick={() => (editingKey = null)}
-										class="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] text-[#bcb6a6] transition hover:text-[#f2ecdd] max-sm:min-h-10"
-									>
-										<X size={13} aria-hidden="true" /> Отмена
-									</button>
-									<button
-										type="button"
-										onclick={() => hideRow(x, !x.hidden)}
-										class="ml-auto inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] transition max-sm:min-h-10 {x.hidden ? 'text-[#a9bb95] hover:bg-[#a9bb95]/10' : 'text-[#e08a78] hover:bg-[#e08a78]/10'}"
-									>
-										{#if x.hidden}<Eye size={13} aria-hidden="true" /> Вернуть{:else}<EyeOff size={13} aria-hidden="true" /> Скрыть{/if}
-									</button>
-								</div>
-							</div>
-						{:else}
-							<p class="min-w-0 max-w-[68ch] flex-1 text-[14px] leading-relaxed sm:text-[15px] {x.hidden ? 'text-[#8a8576] line-through decoration-[#3a464f]' : 'text-[#f2ecdd]'}">
-								{#each splitHits(x.text || '…', q) as part}{#if part.hit}<mark class="rounded-[2px] bg-[#e2674c]/30 text-[#f8f2e6]">{part.s}</mark>{:else}{part.s}{/if}{/each}
-							</p>
-							<span class="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums {me ? 'text-[#a9bb95]' : 'text-[#a49e8e]'}">{x.sim !== null ? x.sim.toFixed(2) : '—'}</span>
-							<button
-								onclick={() => onenroll(x)}
-								disabled={busy === x.t0}
-								aria-pressed={x.mark === 'me'}
-								aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
-								title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
-								class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1.5 py-0.5 text-[11px] transition focus-visible:text-[#dcebc8] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-2.5 max-sm:text-[12px] {x.mark === 'me' ? 'border-[#a9bb95]/70 bg-[#a9bb95]/20 text-[#dcebc8]' : 'border-transparent text-[#bcb6a6] hover:text-[#dcebc8]'}"
-							>
-								{#if busy === x.t0}
-									<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
-								{:else}
-									<UserRoundCheck size={14} strokeWidth={x.mark === 'me' ? 2.4 : 1.8} aria-hidden="true" />
-								{/if}
-								<span>это я</span>
-							</button>
-							<button
-								onclick={() => onenroll(x, true)}
-								disabled={busy === x.t0}
-								aria-pressed={x.mark === 'neg'}
-								aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
-								title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
-								class="inline-flex shrink-0 items-center justify-center gap-1 rounded border px-1 py-0.5 text-[10px] transition focus-visible:text-[#e08a78] disabled:opacity-50 max-sm:min-h-10 max-sm:min-w-10 max-sm:px-1.5 max-sm:text-[11px] {x.mark === 'neg' ? 'border-[#e08a78]/70 bg-[#e08a78]/20 text-[#e08a78]' : 'border-transparent text-[#8a8576] hover:text-[#e08a78]'}"
-							>
-								{#if busy === x.t0}
-									<LoaderCircle size={13} class="animate-spin" aria-hidden="true" />
-								{:else}
-									<UserRoundX size={13} strokeWidth={x.mark === 'neg' ? 2.4 : 1.8} aria-hidden="true" />
-								{/if}
-								<span>не я</span>
-							</button>
-							<Popover align="right" panelClass="w-48">
-								{#snippet trigger({ toggle })}
-									<button
-										type="button"
-										onclick={toggle}
-										aria-label="Изменить или скрыть фразу"
-										title="Изменить или скрыть"
-										class="grid size-8 shrink-0 place-items-center rounded text-[#a49e8e] transition hover:bg-[#131a20] hover:text-[#f2ecdd] max-sm:size-10"
-									>
-										<MoreHorizontal size={15} aria-hidden="true" />
-									</button>
-								{/snippet}
-								{#snippet children({ close })}
-									<div class="flex flex-col text-[12px]">
-										<button
-											type="button"
-											onclick={() => {
-												openEdit(x, k);
-												close();
-											}}
-											class="inline-flex min-h-9 items-center gap-2 rounded px-2 text-left text-[#f2ecdd] transition hover:bg-[#131a20] max-sm:min-h-10"
-										>
-											<Pencil size={14} aria-hidden="true" /> Исправить текст
-										</button>
-										<button
-											type="button"
-											onclick={() => {
-												hideRow(x, !x.hidden);
-												close();
-											}}
-											class="inline-flex min-h-9 items-center gap-2 rounded px-2 text-left transition hover:bg-[#131a20] max-sm:min-h-10 {x.hidden ? 'text-[#a9bb95]' : 'text-[#e08a78]'}"
-										>
-											{#if x.hidden}
-												<Eye size={14} aria-hidden="true" /> Вернуть фразу
-											{:else}
-												<EyeOff size={14} aria-hidden="true" /> Скрыть фразу
-											{/if}
-										</button>
-									</div>
-								{/snippet}
-							</Popover>
-						{/if}
+		{#if status === 'loading'}
+			<ul class="pt-3" aria-busy="true" aria-label="Загружаю фразы">
+				{#each [62, 38, 80, 50, 70, 30, 58, 44] as w}
+					<li class="flex items-center gap-4 py-3">
+						<span class="skeleton h-3 w-14 shrink-0"></span>
+						<span class="skeleton h-3" style="width: {w}%"></span>
 					</li>
 				{/each}
 			</ul>
-		{/if}
-
-		{#if end < total}
-			<div use:inview={{ fn: loadDown, key: end }} class="py-3 text-center text-[11px] text-[#a49e8e]">
-				{#if moreErr}Не загрузилось. <button onclick={loadDown} class="text-[#e2674c] underline underline-offset-4">Повторить</button>{:else}загружаю…{/if}
+		{:else if status === 'error'}
+			<div class="py-14 text-center">
+				<p class="text-[15px] text-paper-2">Не удалось загрузить день.</p>
+				<button onclick={() => init()} class="btn btn-outline mt-3">Повторить</button>
 			</div>
-		{:else if items.length}
-			<p class="py-3 text-center text-[11px] text-[#8a8576]">это весь день</p>
+		{:else}
+			{#if start > 0}
+				<div use:inview={{ fn: loadUp, key: start }} class="py-3 text-center text-[12px] text-muted">
+					{#if moreErr}Не загрузилось. <button onclick={loadUp} class="link">Повторить</button>{:else}загружаю…{/if}
+				</div>
+			{/if}
+
+			{#if shown.length === 0 && end >= total && start === 0}
+				<div class="px-4 py-14 text-center text-[15px] leading-relaxed text-paper-2">
+					{#if items.length === 0}
+						<p>В этот день речи нет.</p>
+						{#if earlier}<p class="mt-1.5 text-[14px] text-muted">Ближайший день с речью: <button onclick={() => ongoday(earlier)} class="link">{fmtDay(earlier)} ›</button></p>{/if}
+					{:else if onlyMe}
+						<p>Ни одной фразы с оценкой ≥ {thr.toFixed(2).replace('.', ',')}.</p>
+						<p class="mt-1.5 text-[14px]"><button onclick={() => (onlyMe = false)} class="link">Показать все ({total})</button></p>
+					{:else}
+						<p>В этот день нет разборчивых фраз.</p>
+					{/if}
+				</div>
+			{:else}
+				<ul class="pb-1">
+					{#each shown as { x, k }, i (k)}
+						{@const me = x.sim !== null && x.sim >= thr}
+						{#if i === 0 || shown[i - 1].x.t.slice(0, 2) !== x.t.slice(0, 2)}
+							<li class="flex items-center gap-3 bg-night pb-1 pt-4 text-[12px] font-medium tabular-nums text-faint lg:sticky lg:top-0 lg:z-[5] lg:pt-3" aria-label="{x.t.slice(0, 2)} часов">
+								<span>{x.t.slice(0, 2)}:00</span>
+								<span class="h-px flex-1 bg-line-soft"></span>
+							</li>
+						{/if}
+						<li
+							id="r-{k}"
+							class="group/row -mx-2 flex items-start gap-x-2 rounded-lg px-2 py-1.5 transition-colors max-sm:flex-wrap max-sm:items-center sm:gap-3 {focusKey === k
+								? 'bg-ember/10 ring-1 ring-inset ring-ember/45'
+								: 'hover:bg-surface'}"
+						>
+							<div class="flex shrink-0 items-center gap-2.5 max-sm:min-w-0 max-sm:flex-1 sm:w-[78px] sm:pt-[3px]">
+								{#if canPlay}
+									<button
+										type="button"
+										onclick={() => play(x, k)}
+										disabled={x.a == null}
+										aria-label={playingKey === k ? 'Остановить фразу' : 'Прослушать фразу'}
+										title="Прослушать фразу"
+										class="-ml-1 flex items-center gap-1 rounded-md px-1 text-[12px] tabular-nums transition-colors hover:text-paper disabled:cursor-default disabled:opacity-40 max-sm:min-h-9 max-sm:text-[13px] sm:py-0.5 {playingKey === k ? 'text-ember' : 'text-muted'}"
+									>
+										{#if playingKey === k}
+											<Pause size={11} fill="currentColor" aria-hidden="true" />
+										{:else}
+											<Play size={11} aria-hidden="true" />
+										{/if}
+										<span>{x.t}</span>
+									</button>
+								{:else}
+									<span class="flex items-center text-[12px] tabular-nums text-faint max-sm:min-h-9 max-sm:text-[13px] sm:py-0.5" title="Звук доступен только за сегодня">{x.t}</span>
+								{/if}
+								<!-- phone: the score and the voice mark sit next to the time, above the text -->
+								<span class="flex items-center gap-1 text-[13px] tabular-nums sm:hidden {me ? 'text-sage' : 'text-faint'}">
+									{x.sim !== null ? x.sim.toFixed(2) : '—'}
+									{#if busy === x.t0}
+										<LoaderCircle size={12} class="animate-spin" aria-hidden="true" />
+									{:else if x.mark === 'me'}
+										<UserRoundCheck size={13} strokeWidth={2.4} class="text-sage" aria-label="отмечено: это я" />
+									{:else if x.mark === 'neg'}
+										<UserRoundX size={13} strokeWidth={2.4} class="text-rose" aria-label="отмечено: не я" />
+									{/if}
+								</span>
+							</div>
+
+							{#if editingKey === k}
+								<div class="min-w-0 flex-1 pb-1 max-sm:order-3 max-sm:basis-full">
+									<textarea
+										id="edit-{k}"
+										bind:value={editText}
+										oninput={(e) => fitHeight(e.currentTarget)}
+										onkeydown={(e) => {
+											if (e.key === 'Escape') {
+												e.stopPropagation();
+												editingKey = null;
+											} else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) saveEdit(x);
+										}}
+										rows="2"
+										maxlength="2000"
+										aria-label="Текст фразы"
+										title="Ctrl+Enter — сохранить, Esc — отмена"
+										class="field resize-none text-[15px] max-sm:text-[16px]"
+									></textarea>
+									<div class="mt-2 flex flex-wrap items-center gap-2">
+										<button type="button" onclick={() => saveEdit(x)} disabled={editBusy || !editText.trim()} class="btn btn-sm btn-primary">
+											{#if editBusy}<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />{:else}<Check size={14} aria-hidden="true" />{/if}
+											Сохранить
+										</button>
+										<button type="button" onclick={() => (editingKey = null)} class="btn btn-sm btn-ghost">
+											<X size={14} aria-hidden="true" /> Отмена
+										</button>
+										<button type="button" onclick={() => hideRow(x, !x.hidden)} class="btn btn-sm ml-auto {x.hidden ? 'btn-sage' : 'btn-danger'}">
+											{#if x.hidden}<Eye size={14} aria-hidden="true" /> Вернуть{:else}<EyeOff size={14} aria-hidden="true" /> Скрыть{/if}
+										</button>
+									</div>
+								</div>
+							{:else}
+								<p
+									class="min-w-0 max-w-[70ch] flex-1 text-[15px] leading-[1.55] max-sm:order-3 max-sm:basis-full max-sm:pb-1 max-sm:text-[16px] max-sm:leading-[1.5] {x.hidden
+										? 'text-faint line-through decoration-[#46535f]'
+										: me || x.sim === null
+											? 'text-paper'
+											: 'text-paper-2'}"
+								>
+									{#each splitHits(x.text || '…', q) as part}{#if part.hit}<mark class="rounded-[3px] bg-ember/30 text-[#fff8ea] [box-decoration-break:clone]">{part.s}</mark>{:else}{part.s}{/if}{/each}
+								</p>
+								<div class="hidden shrink-0 items-center gap-0.5 sm:flex">
+									<span class="mr-1.5 w-8 text-right text-[12px] tabular-nums {me ? 'text-sage' : 'text-faint'}" title="Похожесть на твой голос">{x.sim !== null ? x.sim.toFixed(2) : '—'}</span>
+									<button
+										onclick={() => onenroll(x)}
+										disabled={busy === x.t0}
+										aria-pressed={x.mark === 'me'}
+										aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
+										title={x.mark === 'me' ? 'Отмечено «это я» — нажми, чтобы снять' : 'Запомнить этот голос как свой'}
+										class="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12px] transition-colors disabled:opacity-50 {x.mark === 'me'
+											? 'bg-sage/15 text-sage-hi ring-1 ring-inset ring-sage/50'
+											: 'text-faint hover:bg-raised hover:text-sage-hi group-hover/row:text-muted'}"
+									>
+										{#if busy === x.t0}
+											<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
+										{:else}
+											<UserRoundCheck size={14} strokeWidth={x.mark === 'me' ? 2.4 : 1.8} aria-hidden="true" />
+										{/if}
+										<span>это я</span>
+									</button>
+									<button
+										onclick={() => onenroll(x, true)}
+										disabled={busy === x.t0}
+										aria-pressed={x.mark === 'neg'}
+										aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
+										title={x.mark === 'neg' ? 'Отмечено «не я» — нажми, чтобы снять' : 'Запомнить, что это не твой голос'}
+										class="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12px] transition-colors disabled:opacity-50 {x.mark === 'neg'
+											? 'bg-rose/15 text-rose ring-1 ring-inset ring-rose/50'
+											: 'text-faint hover:bg-raised hover:text-rose group-hover/row:text-muted'}"
+									>
+										{#if busy === x.t0}
+											<LoaderCircle size={14} class="animate-spin" aria-hidden="true" />
+										{:else}
+											<UserRoundX size={14} strokeWidth={x.mark === 'neg' ? 2.4 : 1.8} aria-hidden="true" />
+										{/if}
+										<span>не я</span>
+									</button>
+								</div>
+								<Popover align="right" panelClass="sm:w-52 sm:p-1.5" rootClass="shrink-0 max-sm:order-2">
+									{#snippet trigger({ toggle })}
+										<button
+											type="button"
+											onclick={toggle}
+											aria-label="Изменить или скрыть фразу"
+											title="Изменить или скрыть"
+											class="icon-btn icon-btn-sm text-faint group-hover/row:text-muted max-sm:-mr-2 max-sm:h-9"
+										>
+											<MoreHorizontal size={16} aria-hidden="true" />
+										</button>
+									{/snippet}
+									{#snippet children({ close })}
+										<!-- phone: the voice marks move from the row into this sheet -->
+										<div class="mb-3 sm:hidden">
+											<p class="text-[12px] tabular-nums text-faint">{x.t} · похожесть {x.sim !== null ? x.sim.toFixed(2) : '—'}</p>
+											<p class="mt-1 line-clamp-3 text-[14px] leading-snug text-paper-2">{x.text}</p>
+											<div class="mt-3 grid grid-cols-2 gap-2">
+												<button
+													onclick={() => {
+														onenroll(x);
+														close();
+													}}
+													disabled={busy === x.t0}
+													aria-pressed={x.mark === 'me'}
+													aria-label={x.mark === 'me' ? 'Мой голос отмечен, нажми чтобы снять' : 'Отметить как мой голос'}
+													class="btn {x.mark === 'me' ? 'border-sage/60 bg-sage/15 text-sage-hi' : 'btn-outline'}"
+												>
+													<UserRoundCheck size={16} strokeWidth={x.mark === 'me' ? 2.4 : 1.8} aria-hidden="true" /> это я
+												</button>
+												<button
+													onclick={() => {
+														onenroll(x, true);
+														close();
+													}}
+													disabled={busy === x.t0}
+													aria-pressed={x.mark === 'neg'}
+													aria-label={x.mark === 'neg' ? 'Чужой голос отмечен, нажми чтобы снять' : 'Отметить как чужой голос'}
+													class="btn {x.mark === 'neg' ? 'border-rose/60 bg-rose/15 text-rose' : 'btn-outline'}"
+												>
+													<UserRoundX size={16} strokeWidth={x.mark === 'neg' ? 2.4 : 1.8} aria-hidden="true" /> не я
+												</button>
+											</div>
+										</div>
+										<div class="flex flex-col text-[13px] max-sm:-mx-2 max-sm:text-[15px]">
+											<button
+												type="button"
+												onclick={() => {
+													openEdit(x, k);
+													close();
+												}}
+												class="inline-flex min-h-9 items-center gap-2.5 rounded-lg px-2 text-left text-paper transition-colors hover:bg-raised max-sm:min-h-12"
+											>
+												<Pencil size={15} class="text-muted" aria-hidden="true" /> Исправить текст
+											</button>
+											<button
+												type="button"
+												onclick={() => {
+													hideRow(x, !x.hidden);
+													close();
+												}}
+												class="inline-flex min-h-9 items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-raised max-sm:min-h-12 {x.hidden ? 'text-sage' : 'text-rose'}"
+											>
+												{#if x.hidden}
+													<Eye size={15} aria-hidden="true" /> Вернуть фразу
+												{:else}
+													<EyeOff size={15} aria-hidden="true" /> Скрыть фразу
+												{/if}
+											</button>
+										</div>
+									{/snippet}
+								</Popover>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+
+			{#if end < total}
+				<div use:inview={{ fn: loadDown, key: end }} class="py-4 text-center text-[12px] text-muted">
+					{#if moreErr}Не загрузилось. <button onclick={loadDown} class="link">Повторить</button>{:else}загружаю…{/if}
+				</div>
+			{:else if items.length}
+				<p class="py-5 text-center text-[12px] text-faint">это весь день</p>
+			{/if}
 		{/if}
-	{/if}
+	</div>
 </div>

@@ -303,18 +303,170 @@ def config_hash(cfg=None):
 # ---------------------------------------------------------------------------
 # LLM transport
 
+def _auth_file_key():
+    path = os.path.expanduser("~/.local/share/opencode/auth.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return ((data.get("opencode-go") or {}).get("key")
+                or (data.get("opencode") or {}).get("key") or "")
+    except Exception:
+        return ""
+
+
 def api_key():
+    """OpenCode Go token: dashboard setting first, then config/env/auth store."""
+    try:
+        saved = (store.get_setting("llm_key") or "").strip()
+        if saved:
+            return saved
+    except Exception:
+        pass
     if config.LLM_KEY:
         return config.LLM_KEY
     env = os.environ.get("OPENCODE_GO_KEY")
     if env:
         return env
-    path = os.path.expanduser("~/.local/share/opencode/auth.json")
+    return _auth_file_key()
+
+
+def key_source():
     try:
-        with open(path, encoding="utf-8") as f:
-            return (json.load(f).get("opencode-go") or {}).get("key") or ""
+        if (store.get_setting("llm_key") or "").strip():
+            return "settings"
+    except Exception:
+        pass
+    if config.LLM_KEY:
+        return "config"
+    if os.environ.get("OPENCODE_GO_KEY"):
+        return "env"
+    if _auth_file_key():
+        return "auth"
+    return "none"
+
+
+def selected_model():
+    try:
+        return (store.get_setting("llm_model") or "").strip()
     except Exception:
         return ""
+
+
+def llm_models():
+    """Selected model first, then the built-in fallback chain."""
+    primary = selected_model()
+    base = [m for m in config.LLM_MODELS if m]
+    if primary:
+        return [primary] + [m for m in base if m != primary]
+    return base
+
+
+def llm_status():
+    """Non-secret LLM settings for the dashboard (never returns the token)."""
+    models = llm_models()
+    return {
+        "key_set": bool(api_key()),
+        "key_source": key_source(),
+        "model": selected_model() or (models[0] if models else ""),
+        "selected_model": selected_model(),
+        "models": models,
+        "default_models": list(config.LLM_MODELS),
+        "base": config.LLM_BASE,
+    }
+
+
+MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,120}$")
+
+
+def set_llm_settings(key=None, model=None):
+    """Save/clear the dashboard token and primary model (None = leave as is)."""
+    changed_model = False
+    if key is not None:
+        key = str(key).strip()
+        if len(key) > 500:
+            raise ValueError("токен слишком длинный")
+        if key:
+            store.set_setting("llm_key", key)
+        else:
+            store.delete_setting("llm_key")
+    if model is not None:
+        model = str(model).strip()
+        if model:
+            if not MODEL_RE.match(model):
+                raise ValueError("недопустимое имя модели")
+            if model != selected_model():
+                changed_model = True
+            store.set_setting("llm_model", model)
+        else:
+            if selected_model():
+                changed_model = True
+            store.delete_setting("llm_model")
+    if changed_model:
+        try:
+            store.delete_setting(RANKING_KEY)
+        except Exception:
+            pass
+    return llm_status()
+
+
+def fetch_models(key=None, timeout=20):
+    """Ask the gateway for model ids available to this token."""
+    token = (str(key).strip() if key is not None else "") or api_key()
+    if not token:
+        raise ValueError("нет токена OpenCode Go")
+    req = urllib.request.Request(
+        config.LLM_BASE.rstrip("/") + "/models",
+        headers={
+            "Authorization": "Bearer " + token,
+            "User-Agent": USER_AGENT,
+            "x-opencode-client": "cli",
+            "x-opencode-session": "ses_" + uuid.uuid4().hex[:24],
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        raise LlmError(e.code, body)
+    except Exception as e:
+        raise LlmError(0, str(e))
+    ids = []
+    for item in data.get("data") or []:
+        mid = item.get("id") if isinstance(item, dict) else None
+        if mid and mid not in ids:
+            ids.append(str(mid))
+    return ids
+
+
+def check_llm(model=None, key=None):
+    """Send a tiny JSON request to check the token and the selected model."""
+    token = (str(key).strip() if key is not None else "") or api_key()
+    if not token:
+        raise ValueError("нет токена OpenCode Go")
+    models = llm_models()
+    name = (str(model).strip() if model else "") or (models[0] if models else "")
+    if not name:
+        raise ValueError("не выбрана модель")
+    if not MODEL_RE.match(name):
+        raise ValueError("недопустимое имя модели")
+    session = "ses_" + uuid.uuid4().hex[:24]
+    log = []
+    t0 = time.time()
+    text, used = ask(
+        [{"role": "user", "content": "Ответь строго JSON без пояснений: {\"ok\":true}"}],
+        token, session, [name], log, json_mode=True, rounds=1, validate=parse_json,
+    )
+    data = parse_json(text)
+    return {
+        "model": used,
+        "sec": round(time.time() - t0, 1),
+        "ok_json": bool(data.get("ok")),
+        "answer": text.strip()[:120],
+    }
 
 
 def request(model, messages, key, session, timeout, max_tokens=None, json_mode=True):
@@ -397,28 +549,47 @@ def ordered_models(models):
             return (1, 0, i)        # no history: keep config order in the middle
         return (2, 0, i)            # last attempt failed: try after fresh models
 
-    return [model for _i, model in sorted(enumerate(models), key=key)]
+    ordered = [model for _i, model in sorted(enumerate(models), key=key)]
+    primary = selected_model()
+    if primary and primary in ordered:
+        ordered = [primary] + [m for m in ordered if m != primary]
+    return ordered
 
 
-def ask(messages, key, session, models, log, max_tokens=None, json_mode=True, rounds=2):
+def ask(messages, key, session, models, log, max_tokens=None, json_mode=True, rounds=2,
+        validate=None):
     """Fallback-first model chain. Returns (text, model).
 
     Models are tried in adaptive order (last successful model first, recently
     failing ones last). Within a round each model gets one try and a failure
-    (429, 5xx, timeout, empty answer) moves on to the next model immediately
-    instead of sleeping through the slowest model's backoff. Between rounds we
-    wait once, honouring a Retry-After when the gateway sent one, plus jitter.
+    (429, 5xx, timeout, empty answer, bad answer) moves on to the next model
+    immediately instead of sleeping through the slowest model's backoff. When
+    `validate` is given, a non-empty answer must pass it (for example JSON
+    parsing) before the model counts as successful. Between rounds we wait
+    once, honouring a Retry-After when the gateway sent one, plus jitter.
     401/403 means the key itself is bad, so the chain stops at once.
     """
     last = None
     models = ordered_models(models)
+    dead = set()
     for round_i in range(max(1, int(rounds))):
         retry_after = None
         for model in models:
+            if model in dead:
+                continue
             t0 = time.time()
             try:
-                data = request(model, messages, key, session, config.LLM_TIMEOUT, max_tokens,
-                               json_mode=json_mode)
+                try:
+                    data = request(model, messages, key, session, config.LLM_TIMEOUT, max_tokens,
+                                   json_mode=json_mode)
+                except LlmError as e:
+                    # some models reject response_format=json_object; ask them in plain mode
+                    if (json_mode and e.status == 400
+                            and ("json_object" in e.body or "response_format" in e.body)):
+                        data = request(model, messages, key, session, config.LLM_TIMEOUT,
+                                       max_tokens, json_mode=False)
+                    else:
+                        raise
                 text = data["choices"][0]["message"]["content"] or ""
                 if not text.strip():
                     # free models can burn the whole budget on reasoning
@@ -427,6 +598,16 @@ def ask(messages, key, session, models, log, max_tokens=None, json_mode=True, ro
                     _mark_model(model, False)
                     last = LlmError(0, "empty answer")
                     continue
+                if validate is not None:
+                    try:
+                        validate(text)
+                    except Exception as e:
+                        log.append({"model": model, "ok": False, "status": 0,
+                                    "sec": round(time.time() - t0, 1),
+                                    "body": "bad answer: " + str(e)[:200]})
+                        _mark_model(model, False)
+                        last = LlmError(0, "bad answer: " + str(e)[:200])
+                        continue
                 log.append({"model": model, "ok": True, "sec": round(time.time() - t0, 1)})
                 _mark_model(model, True)
                 return text, model
@@ -437,6 +618,10 @@ def ask(messages, key, session, models, log, max_tokens=None, json_mode=True, ro
                 if e.status in (401, 403):
                     raise
                 _mark_model(model, False)
+                if 400 <= e.status < 500 and e.status not in (408, 409, 425, 429):
+                    # deprecated/unknown model or bad request: retrying it is pointless
+                    dead.add(model)
+                    continue
                 if e.status == 429:
                     delay = e.retry_after if e.retry_after is not None else 5 + random.random() * 5
                     retry_after = delay if retry_after is None else max(retry_after, delay)
@@ -742,7 +927,7 @@ def reduce_parts(parts, key, session, models, log, cfg):
             text, _ = ask(
                 [{"role": "system", "content": merge_prompt},
                  {"role": "user", "content": packed}],
-                key, session, models, log,
+                key, session, models, log, validate=parse_json,
             )
             return fill_missing(parse_json(text), local, cfg)
         except Exception as e:
@@ -835,7 +1020,7 @@ def release_lock():
 def digest_of(text, cfg=None):
     """Text + model chain + structure/prompt hash: changing settings forces a rebuild."""
     return hashlib.sha1(
-        (text + "|" + ",".join(config.LLM_MODELS) + "|" + config_hash(cfg)).encode()
+        (text + "|" + ",".join(llm_models()) + "|" + config_hash(cfg)).encode()
     ).hexdigest()
 
 
@@ -920,7 +1105,7 @@ def _build(date, force=False, full=False):
                 answer, model = ask(
                     [{"role": "system", "content": prompts["incremental"]},
                      {"role": "user", "content": payload}],
-                    key, session, config.LLM_MODELS, log,
+                    key, session, llm_models(), log, validate=parse_json,
                 )
                 data = parse_json(answer)
             except Exception as e:
@@ -935,19 +1120,14 @@ def _build(date, force=False, full=False):
             for i, chunk in enumerate(chunks):
                 messages = [{"role": "system", "content": prompts["system"]},
                             {"role": "user", "content": chunk}]
-                # ask() already tried the whole chain (two rounds); only a
-                # malformed JSON answer gets one extra chain pass
-                try:
-                    answer, model = ask(messages, key, session, config.LLM_MODELS, log)
-                    part = parse_json(answer)
-                except ValueError as e:
-                    log.append({"chunk": i, "error": "bad json: %s" % str(e)[:160]})
-                    answer, model = ask(messages, key, session, config.LLM_MODELS, log)
-                    part = parse_json(answer)
+                # ask() already skips models with empty or malformed answers
+                answer, model = ask(messages, key, session, llm_models(), log,
+                                    validate=parse_json)
+                part = parse_json(answer)
                 parts.append(part)
                 if i < len(chunks) - 1:
                     time.sleep(config.LLM_DELAY)
-            data = reduce_parts(parts, key, session, config.LLM_MODELS, log, cfg)
+            data = reduce_parts(parts, key, session, llm_models(), log, cfg)
 
         cleaned = _clean(data, cfg)
         store.put_insight(date, digest, "ok", model, cleaned, log[-6:],
@@ -1068,7 +1248,7 @@ def answer_question(question):
     try:
         answer, _model = ask(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            key, session, config.LLM_MODELS, log, json_mode=False,
+            key, session, llm_models(), log, json_mode=False,
         )
         answer = answer.strip()
         if not answer:
@@ -1090,7 +1270,7 @@ def probe():
         return 1
     session = "ses_" + uuid.uuid4().hex[:24]
     log = []
-    for model in config.LLM_MODELS:
+    for model in llm_models():
         try:
             text, _ = ask([{"role": "user", "content": "Ответь JSON {\"ok\":true}"}],
                           key, session, [model], log)

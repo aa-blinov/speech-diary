@@ -180,7 +180,7 @@ cp config.example.json config.local.json
 | `asr_workers` | backlog worker processes; 0 (default) auto: up to 3 for 6+ waiting chunks, 1 for a live chunk |
 | `denoise` | temp ASR copy denoising: `off` (default), `rnnoise` (needs `models/sh.rnnn`, see `denoise.py --fetch-model`) or `gentle` (highpass + afftdn) |
 | `denoise_mix` | RNNoise blend 0..1, default 0.8; raw audio still feeds voice embeddings and is never changed |
-| `llm_key` | OpenCode Go API key for day insights (empty: insights off) |
+| `llm_key` | OpenCode Go API key for day insights (empty: insights off); the dashboard can also save it to `diary.db` |
 | `llm_models` | comma-separated model list, free ones by default |
 | `llm_only_my` | send only the diarist's voice to the LLM (default `true`; needs a voice profile) |
 | `llm_voice_threshold` | minimum voice similarity for LLM rows (default `0.45`, same default as the feed's voice filter) |
@@ -337,8 +337,8 @@ or into `OPENCODE_GO_KEY`. Check it before relying on it:
 python insights.py --probe
 ```
 
-The default model chain is `muse-ember-1.1-free`, `subq-savant-1.4-free`,
-`muse-spark-1.3-contributor`, but the order adapts: the model that last
+The default model chain is `subq-savant-1.4-free`, `muse-ember-1.1`,
+`iceman-contributor-free`, but the order adapts: the model that last
 answered successfully is tried first next time, models with no history keep
 the configured order, and a model that just failed (429, 5xx, timeout, empty
 answer) moves to the back (`llm_ranking` in `diary.db`). Within a round each
@@ -384,6 +384,15 @@ the settings and starts a full rebuild of the open day; the structure and
 prompts live in `diary.db` under the `insights_config` key, and changing them
 changes the day digest, so the scheduled batch also picks the new settings up.
 The panel renders whatever sections the structure returns, in its order.
+**Модель и токен** lets you paste an OpenCode Go token (saved in `diary.db`
+under `llm_key`; it is never sent back to the browser, only its source is
+shown) and fetch the model list from the gateway (`POST /api/llm/models`).
+The chosen model is stored under `llm_model` and tried first; the rest of the
+default chain stays as a fallback. Clearing the token falls back to
+`config.local.json`, `OPENCODE_GO_KEY` or the OpenCode login store.
+"Проверить LLM" sends a tiny JSON request with the selected model and the
+current token (saved or just typed) through `POST /api/llm/check`, so you can
+see whether the key is accepted and the model actually answers.
 
 Free models spend their budget on reasoning before answering, so `llm_max_tokens`
 defaults to 6000; an empty answer counts as a failure and the next model is

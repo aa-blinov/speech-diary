@@ -98,7 +98,7 @@ LLM_KEY = opt("llm_key", "")
 # members on 429/5xx/empty answers instead of waiting on the slowest model.
 LLM_MODELS = [m.strip() for m in str(opt(
     "llm_models",
-    "muse-ember-1.1-free,subq-savant-1.4-free,muse-spark-1.3-contributor",
+    "subq-savant-1.4-free,muse-ember-1.1,iceman-contributor-free",
 )).split(",") if m.strip()]
 LLM_TIMEOUT = int(opt("llm_timeout", 120))
 LLM_MAX_TOKENS = int(opt("llm_max_tokens", 6000))
